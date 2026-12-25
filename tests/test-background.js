@@ -1,0 +1,571 @@
+'use strict';
+// Scenarios that map 1:1 to browsernotificationrequirements.md. Each one loads
+// background.js against the fake-Chrome harness, drives the virtual clock,
+// fires alarms and clicks notification buttons.
+const crypto = require('node:crypto');
+const { scenario, assert } = require('./tinytest');
+const { createEnv, isoAt } = require('./harness');
+
+const MIN = 60 * 1000;
+const HOUR = 60 * MIN;
+
+// A fake "today" at 13:00 local so midnight/morning edge cases do not move under the tests.
+function baseTime() {
+  const day = new Date();
+  day.setHours(13, 0, 0, 0);
+  return day.getTime();
+}
+
+function makeTask(props) {
+  return {
+    id: crypto.randomUUID(),
+    title: 'Test task',
+    color: '#A855F7',
+    breaks: [],
+    pausedAt: null,
+    reminded: {},
+    ...props
+  };
+}
+
+const COUNTDOWN_NOTIF = 'offline-workspace-countdown';
+const taskNotifId = (id, kind) => `offline-workspace-task-${kind}-${id}`;
+const breakNotifId = (id, kind, time) => `offline-workspace-task-break-${kind}-${id}-${time}`;
+const noRepeatingAlarms = env => assert.deepEqual(
+  env.alarmsAll().filter(alarm => alarm.period !== undefined).map(alarm => alarm.name),
+  [],
+  'Chrome clamps repeating alarms below 30 minutes, so the extension must only use one-shot alarms'
+);
+
+// ---------------------------------------------------------------------------
+// Time tools
+// ---------------------------------------------------------------------------
+
+scenario('Time tools: timer alerts only at zero, shows "Timer complete" + Dismiss, dismiss ends the occurrence', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  env.seed({
+    tasks: [],
+    settings: {},
+    stopwatch: { startedAt: t0, elapsed: 0, laps: [] },
+    countdown: { endsAt: null, remaining: 0, alarmActive: false, dismissed: false }
+  });
+  await env.onInstalled();
+  await env.send({ type: 'START_COUNTDOWN', endsAt: t0 + 10 * MIN });
+
+  const alarm = env.alarmByName('countdown');
+  assert.ok(alarm, 'countdown alarm scheduled for the zero point');
+  assert.equal(alarm.when, t0 + 10 * MIN);
+  assert.equal(alarm.period, undefined);
+  assert.equal(env.notification(COUNTDOWN_NOTIF), undefined, 'no alert before zero');
+
+  env.advance(9 * MIN);
+  await env.fireAllDue();
+  assert.equal(env.notification(COUNTDOWN_NOTIF), undefined, 'still silent one minute before zero');
+
+  env.advance(MIN);
+  const fired = await env.fireAllDue();
+  assert.ok(fired.includes('countdown'));
+  const notif = env.notification(COUNTDOWN_NOTIF);
+  assert.ok(notif, 'alert shown at zero');
+  assert.equal(notif.title, 'Timer complete');
+  assert.deepEqual(notif.buttons, [{ title: 'Dismiss' }]);
+  assert.equal(notif.requireInteraction, true);
+  assert.equal(env.countdown().endsAt, null);
+  assert.equal(env.countdown().remaining, 0);
+  noRepeatingAlarms(env);
+
+  await env.clickButton(COUNTDOWN_NOTIF, 0);
+  assert.equal(env.notification(COUNTDOWN_NOTIF), undefined, 'Dismiss removes the alert');
+  assert.equal(env.countdown().dismissed, true, 'Dismiss ends that timer occurrence');
+
+  env.advance(HOUR);
+  await env.fireAllDue();
+  await env.onStartup();
+  assert.equal(env.notification(COUNTDOWN_NOTIF), undefined, 'a dismissed occurrence never comes back');
+});
+
+scenario('Time tools: stopwatch state and RESET_COUNTDOWN never create alerts', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  env.seed({ tasks: [], settings: {}, countdown: { endsAt: null }, stopwatch: { startedAt: null, elapsed: 0, laps: [] } });
+  await env.onInstalled();
+  await env.send({ type: 'START_COUNTDOWN', endsAt: t0 + 5 * MIN });
+  assert.ok(env.alarmByName('countdown'));
+  await env.send({ type: 'RESET_COUNTDOWN' });
+  assert.equal(env.alarmByName('countdown'), undefined, 'reset cancels the countdown alarm');
+  env.advance(2 * HOUR);
+  await env.fireAllDue();
+  assert.equal(env.notificationsAll().size, 0, 'stopwatch/reset state produced no system notification');
+});
+
+scenario('Time tools: countdown that hit zero while the browser was closed is delivered once on startup', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  env.seed({ tasks: [], settings: {}, countdown: { endsAt: t0 - MIN, remaining: 0, alarmActive: false, dismissed: false } });
+  await env.onStartup();
+  const notif = env.notification(COUNTDOWN_NOTIF);
+  assert.ok(notif, 'missed completion alert is shown after restart');
+  assert.equal(notif.title, 'Timer complete');
+  assert.equal(env.countdown().endsAt, null, 'timer no longer stuck at 00:00:00');
+  await env.onStartup();
+  env.advance(MIN);
+  await env.fireAllDue();
+  assert.equal(env.notificationsAll().size, 1, 'the missed alert is delivered exactly once');
+});
+
+// ---------------------------------------------------------------------------
+// Calendar task start
+// ---------------------------------------------------------------------------
+
+scenario('Task start: scheduled task alerts at start time; Start now activates it', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const task = makeTask({ status: 'scheduled', start: isoAt(t0 + 30 * MIN), end: isoAt(t0 + 90 * MIN) });
+  env.seed({ tasks: [task], settings: {}, countdown: { endsAt: null } });
+  await env.onInstalled();
+
+  assert.ok(env.alarmByName(`task-start-${task.id}`), 'start alarm scheduled for the future start time');
+  assert.equal(env.alarmByName(`task-end-${task.id}`), undefined, 'a never-started task gets no finish alert');
+
+  env.advance(30 * MIN);
+  await env.fireAllDue();
+  const id = taskNotifId(task.id, 'start');
+  const notif = env.notification(id);
+  assert.ok(notif, 'start alert appears at the scheduled start time');
+  assert.equal(notif.title, task.title, 'alert displays the task title');
+  assert.deepEqual(notif.buttons, [{ title: 'Start now' }, { title: 'Delay' }]);
+
+  await env.clickButton(id, 0);
+  assert.equal(env.task(task.id).status, 'active', 'Start now makes the task active');
+  assert.equal(env.notification(id), undefined, 'alert removed after acting on it');
+  assert.ok(env.alarmByName(`task-end-${task.id}`), 'finish alarm now armed for the started task');
+});
+
+scenario('Task start: Delay keeps the task scheduled, silent, non-recurring, and startable manually', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const task = makeTask({ status: 'scheduled', start: isoAt(t0 + 30 * MIN), end: isoAt(t0 + 90 * MIN) });
+  env.seed({ tasks: [task], settings: {}, countdown: { endsAt: null } });
+  await env.onInstalled();
+  env.advance(30 * MIN);
+  await env.fireAllDue();
+
+  await env.clickButton(taskNotifId(task.id, 'start'), 1); // Delay
+  const delayed = env.task(task.id);
+  assert.equal(delayed.delayed, true, 'Delay marks the task delayed');
+  assert.equal(delayed.status, 'scheduled', 'the task remains scheduled');
+  assert.equal(env.notificationsAll().size, 0, 'the alert is removed after Delay');
+  assert.deepEqual(env.alarmsAll().filter(a => a.name.includes(task.id)), [], 'no alarms keep popping for a delayed task');
+  noRepeatingAlarms(env);
+
+  env.advance(2 * HOUR); // far past the original finish time
+  await env.fireAllDue();
+  assert.equal(env.notificationsAll().size, 0, 'Delaying creates no recurring popups (and no finish alert for a task that never ran)');
+
+  await env.send({ type: 'TASK_ACTION', taskId: task.id, action: 'start' }); // manual start from the popup
+  const started = env.task(task.id);
+  assert.equal(started.status, 'active');
+  assert.equal(started.delayed, false);
+  const duration = new Date(started.end).getTime() - new Date(started.start).getTime();
+  assert.equal(duration, 60 * MIN, 'manual start keeps the original duration');
+  assert.ok(env.alarmByName(`task-end-${task.id}`), 'finish alert armed again after manual start');
+});
+
+// ---------------------------------------------------------------------------
+// Calendar task finish
+// ---------------------------------------------------------------------------
+
+scenario('Task finish: Extend keeps the task growing, pushes later tasks back, and never re-alerts', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const early = makeTask({ title: 'Early task', status: 'active', start: isoAt(t0 - HOUR), end: isoAt(t0 + 10 * MIN) });
+  const later = makeTask({ title: 'Later task', status: 'scheduled', start: isoAt(t0 + 30 * MIN), end: isoAt(t0 + 40 * MIN) });
+  const backlog = makeTask({ title: 'Delayed backlog', status: 'scheduled', delayed: true, start: isoAt(t0 + 30 * MIN), end: isoAt(t0 + 35 * MIN) });
+  const backlogStart = backlog.start;
+  env.seed({ tasks: [early, later, backlog], settings: {}, countdown: { endsAt: null } });
+  await env.onInstalled();
+  assert.ok(env.alarmByName(`task-end-${early.id}`));
+  assert.equal(env.alarmByName('task-extension-tick'), undefined, 'no extension tick until something is extended');
+
+  env.advance(10 * MIN);
+  await env.fireAllDue();
+  assert.equal(env.task(early.id).status, 'extended', 'finish time reached marks the task extended');
+  const notif = env.notification(taskNotifId(early.id, 'end'));
+  assert.ok(notif, 'finish alert appears when the finish time passes');
+  assert.equal(notif.title, early.title, 'finish alert displays the task title');
+  assert.deepEqual(notif.buttons, [{ title: 'Extend' }, { title: 'Finish' }]);
+  const tick = env.alarmByName('task-extension-tick');
+  assert.ok(tick, 'extension tick armed while a task is extended');
+  assert.equal(tick.period, undefined, 'tick is a one-shot (Chrome would clamp a 1-minute period)');
+
+  await env.clickButton(taskNotifId(early.id, 'end'), 0); // Extend
+  assert.equal(env.task(early.id).status, 'extended');
+  assert.equal(env.notificationsAll().size, 0, 'Extend clears the alert');
+  assert.equal(env.alarmByName(`task-end-${early.id}`), undefined, 'Extend never re-alerts at a fixed interval');
+
+  env.advance(10 * MIN);
+  await env.fireAllDue(); // tick fires
+  const shifted = env.task(later.id);
+  assert.equal(new Date(shifted.start).getTime(), t0 + 40 * MIN, 'later task pushed back by the extension');
+  assert.equal(new Date(shifted.end).getTime(), t0 + 50 * MIN);
+  assert.equal(shifted.originalStart, later.start, 'original schedule remembered');
+  assert.equal(env.task(backlog.id).start, backlogStart, 'delayed tasks keep their own sliding display and are not rewritten');
+  assert.ok(env.alarmByName('task-extension-tick'), 'tick re-arms for the next minute');
+  assert.equal(env.alarmByName(`task-start-${later.id}`).when, t0 + 40 * MIN, 'pushed task start alarm follows the new time');
+  assert.equal(env.notificationsAll().size, 0, 'extension growth creates no popups');
+  noRepeatingAlarms(env);
+});
+
+scenario('Task finish: Finish completes the task and clears all alerts and alarms', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const task = makeTask({ status: 'active', start: isoAt(t0 - HOUR), end: isoAt(t0 + 10 * MIN) });
+  env.seed({ tasks: [task], settings: {}, countdown: { endsAt: null } });
+  await env.onInstalled();
+  env.advance(10 * MIN);
+  await env.fireAllDue();
+  await env.clickButton(taskNotifId(task.id, 'end'), 1); // Finish
+  const done = env.task(task.id);
+  assert.equal(done.status, 'completed');
+  assert.ok(done.actualEnd, 'actual end recorded');
+  assert.equal(env.notificationsAll().size, 0);
+  assert.deepEqual(env.alarmsAll().filter(a => a.name.includes(task.id)), []);
+});
+
+scenario('Task finish: a task paused mid-break still gets the finish alert and stays paused', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const breakStart = t0 + 10 * MIN;
+  const breakEnd = t0 + 40 * MIN;
+  const task = makeTask({
+    status: 'active',
+    start: isoAt(t0 - HOUR),
+    end: isoAt(t0 + 30 * MIN),
+    breaks: [{ start: isoAt(breakStart), end: isoAt(breakEnd) }]
+  });
+  env.seed({ tasks: [task], settings: {}, countdown: { endsAt: null } });
+  await env.onInstalled();
+
+  env.advance(10 * MIN);
+  await env.fireAllDue();
+  await env.clickButton(breakNotifId(task.id, 'start', breakStart), 0); // Begin
+  assert.equal(env.task(task.id).status, 'paused');
+  assert.ok(env.alarmByName(`task-end-${task.id}`), 'finish alarm survives the pause so the finish time still alerts');
+
+  env.advance(20 * MIN); // finish time reached while on break
+  await env.fireAllDue();
+  const notif = env.notification(taskNotifId(task.id, 'end'));
+  assert.ok(notif, 'finish alert shown while paused (a paused task is unfinished)');
+  assert.equal(env.task(task.id).status, 'paused', 'the alert does not kick the task out of its break');
+  assert.equal(env.task(task.id).endReached, true);
+
+  env.advance(10 * MIN); // scheduled break end reached
+  await env.fireAllDue();
+  const resume = env.notification(breakNotifId(task.id, 'end', breakEnd));
+  assert.ok(resume, 'break-end alert appears while paused');
+  await env.clickButton(breakNotifId(task.id, 'end', breakEnd), 0); // Resume
+  assert.equal(env.task(task.id).status, 'extended', 'resuming after the finish time makes the task extended');
+  assert.ok(env.notification(taskNotifId(task.id, 'end')), 'the Extend/Finish alert stays available after resuming');
+
+  await env.clickButton(taskNotifId(task.id, 'end'), 1); // Finish
+  assert.equal(env.task(task.id).status, 'completed');
+  assert.equal(env.notificationsAll().size, 0);
+  assert.deepEqual(env.alarmsAll().filter(a => a.name.includes(task.id)), []);
+});
+
+// ---------------------------------------------------------------------------
+// Scheduled task breaks
+// ---------------------------------------------------------------------------
+
+scenario('Breaks: start alert (Begin/Cancel) pauses the task; end alert (Resume/Snooze) is keyed by the break end', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const breakStart = t0 + 20 * MIN;
+  const breakEnd = t0 + 30 * MIN;
+  const task = makeTask({
+    status: 'active',
+    start: isoAt(t0 - HOUR),
+    end: isoAt(t0 + 2 * HOUR),
+    breaks: [{ start: isoAt(breakStart), end: isoAt(breakEnd) }]
+  });
+  env.seed({ tasks: [task], settings: {}, countdown: { endsAt: null } });
+  await env.onInstalled();
+
+  assert.ok(env.alarmByName(`task-break-start-${task.id}-${breakStart}`), 'break-start alarm');
+  assert.ok(env.alarmByName(`task-break-end-${task.id}-${breakEnd}`), 'break-end alarm keyed by the break end time');
+  assert.equal(env.alarmByName(`task-break-end-${task.id}-${breakStart}`), undefined, 'break-end alarm must not be keyed by the start time');
+
+  env.advance(20 * MIN);
+  await env.fireAllDue();
+  const startNotif = env.notification(breakNotifId(task.id, 'start', breakStart));
+  assert.ok(startNotif, 'break-start alert at the scheduled break time');
+  assert.equal(startNotif.message, "It's time to take a break");
+  assert.deepEqual(startNotif.buttons, [{ title: 'Begin' }, { title: 'Cancel' }]);
+
+  await env.clickButton(breakNotifId(task.id, 'start', breakStart), 0); // Begin
+  const paused = env.task(task.id);
+  assert.equal(paused.status, 'paused', 'Begin starts the break (pauses the task)');
+  assert.ok(paused.pausedAt, 'pause timestamp recorded');
+  assert.equal(env.notification(breakNotifId(task.id, 'start', breakStart)), undefined);
+
+  env.advance(10 * MIN);
+  await env.fireAllDue();
+  const endNotif = env.notification(breakNotifId(task.id, 'end', breakEnd));
+  assert.ok(endNotif, 'break-end alert at the scheduled end');
+  assert.equal(endNotif.title, `Time to resume ${task.title}`);
+  assert.deepEqual(endNotif.buttons, [{ title: 'Resume' }, { title: 'Snooze' }]);
+});
+
+scenario('Breaks: Cancel removes that break from the schedule', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const breakStart = t0 + 10 * MIN;
+  const breakEnd = t0 + 20 * MIN;
+  const task = makeTask({
+    status: 'active',
+    start: isoAt(t0 - HOUR),
+    end: isoAt(t0 + 2 * HOUR),
+    breaks: [
+      { start: isoAt(breakStart), end: isoAt(breakEnd) },
+      { start: isoAt(t0 + 90 * MIN), end: isoAt(t0 + 100 * MIN) }
+    ]
+  });
+  env.seed({ tasks: [task], settings: {}, countdown: { endsAt: null } });
+  await env.onInstalled();
+  env.advance(10 * MIN);
+  await env.fireAllDue();
+
+  await env.clickButton(breakNotifId(task.id, 'start', breakStart), 1); // Cancel
+  const updated = env.task(task.id);
+  assert.equal(updated.status, 'active', 'Cancel does not start the break');
+  assert.equal(updated.breaks.length, 1, 'that break removed from the task schedule');
+  assert.equal(new Date(updated.breaks[0].start).getTime(), t0 + 90 * MIN, 'the other break survives');
+  assert.equal(env.notification(breakNotifId(task.id, 'start', breakStart)), undefined);
+  assert.equal(env.alarmByName(`task-break-start-${task.id}-${breakStart}`), undefined);
+  assert.equal(env.alarmByName(`task-break-end-${task.id}-${breakEnd}`), undefined);
+  assert.ok(env.alarmByName(`task-break-start-${task.id}-${t0 + 90 * MIN}`), 'remaining break alarms stay scheduled');
+});
+
+scenario('Breaks: Snooze repeats the same alert every 5 minutes via self-re-arming one-shots until Resume', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const breakStart = t0 + 10 * MIN;
+  const breakEnd = t0 + 20 * MIN;
+  const task = makeTask({
+    status: 'active',
+    start: isoAt(t0 - HOUR),
+    end: isoAt(t0 + 2 * HOUR),
+    breaks: [{ start: isoAt(breakStart), end: isoAt(breakEnd) }]
+  });
+  env.seed({ tasks: [task], settings: {}, countdown: { endsAt: null } });
+  await env.onInstalled();
+  env.advance(10 * MIN);
+  await env.fireAllDue();
+  await env.clickButton(breakNotifId(task.id, 'start', breakStart), 0); // Begin
+  env.advance(10 * MIN);
+  await env.fireAllDue(); // break end alert
+
+  await env.clickButton(breakNotifId(task.id, 'end', breakEnd), 1); // Snooze
+  assert.equal(env.task(task.id).status, 'paused', 'Snooze continues the break');
+  assert.equal(env.notification(breakNotifId(task.id, 'end', breakEnd)), undefined, 'current alert cleared until the next snooze');
+  const snooze = env.alarmByName(`task-break-snooze-${task.id}-${breakEnd}`);
+  assert.ok(snooze, 'snooze alarm armed');
+  assert.equal(snooze.when, t0 + 25 * MIN, 'next alert in 5 minutes');
+  assert.equal(snooze.period, undefined, 'one-shot: Chrome would clamp a 5-minute repeating alarm to 30 minutes');
+
+  for (const rounds of [1, 2]) {
+    env.advance(5 * MIN);
+    await env.fireAllDue();
+    assert.ok(env.notification(breakNotifId(task.id, 'end', breakEnd)), `snooze alert fires again after 5 minutes (round ${rounds})`);
+    assert.equal(env.alarmByName(`task-break-snooze-${task.id}-${breakEnd}`).when, t0 + (25 + 5 * rounds) * MIN, 'next snooze re-armed');
+  }
+
+  await env.clickButton(breakNotifId(task.id, 'end', breakEnd), 0); // Resume
+  assert.equal(env.task(task.id).status, 'active', 'Resume returns the task to active work');
+  assert.equal(env.notification(breakNotifId(task.id, 'end', breakEnd)), undefined, 'alert cleared on Resume');
+  assert.equal(env.alarmByName(`task-break-snooze-${task.id}-${breakEnd}`), undefined, 'snoozing stops on Resume');
+  assert.equal(env.task(task.id).breaks.length, 2, 'the taken break recorded as an interval');
+  noRepeatingAlarms(env);
+});
+
+scenario('Breaks: end/snooze alerts respect status (never for completed or delayed tasks)', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const breakStart = t0 + 10 * MIN;
+  const breakEnd = t0 + 20 * MIN;
+  const delayedTask = makeTask({
+    status: 'active',
+    start: isoAt(t0 - HOUR),
+    end: isoAt(t0 + 2 * HOUR),
+    breaks: [{ start: isoAt(breakStart), end: isoAt(breakEnd) }]
+  });
+  const scheduledTask = makeTask({
+    status: 'scheduled',
+    start: isoAt(t0 + 5 * MIN),
+    end: isoAt(t0 + 2 * HOUR),
+    breaks: [{ start: isoAt(breakStart), end: isoAt(breakEnd) }]
+  });
+  env.seed({ tasks: [delayedTask, scheduledTask], settings: {}, countdown: { endsAt: null } });
+  await env.onInstalled();
+
+  await env.send({ type: 'TASK_ACTION', taskId: delayedTask.id, action: 'delay' });
+  env.advance(20 * MIN);
+  await env.fireAllDue();
+  const breakNotifs = [...env.notificationsAll().keys()].filter(id => id.includes('-break-'));
+  assert.deepEqual(breakNotifs, [], 'no break alerts for delayed or not-yet-active tasks');
+  assert.ok(env.notification(taskNotifId(scheduledTask.id, 'start')), 'the scheduled task does get its own start alert');
+});
+
+// ---------------------------------------------------------------------------
+// Catch-up after restart and stale-alert hygiene
+// ---------------------------------------------------------------------------
+
+scenario('Startup catch-up: missed start, finish (active and paused), and break-start alerts are delivered', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const missedStart = makeTask({ status: 'scheduled', start: isoAt(t0 - 10 * MIN), end: isoAt(t0 + 50 * MIN) });
+  const missedFinish = makeTask({ status: 'active', start: isoAt(t0 - HOUR), end: isoAt(t0 - 5 * MIN) });
+  const pausedOverFinish = makeTask({ status: 'paused', start: isoAt(t0 - HOUR), end: isoAt(t0 - 2 * MIN), pausedAt: isoAt(t0 - 8 * MIN) });
+  const missedBreak = makeTask({
+    status: 'active',
+    start: isoAt(t0 - HOUR),
+    end: isoAt(t0 + 2 * HOUR),
+    breaks: [{ start: isoAt(t0 - 5 * MIN), end: isoAt(t0 + 5 * MIN) }]
+  });
+  env.seed({ tasks: [missedStart, missedFinish, pausedOverFinish, missedBreak], settings: {}, countdown: { endsAt: null } });
+  await env.onStartup();
+
+  assert.ok(env.notification(taskNotifId(missedStart.id, 'start')), 'missed start alert');
+  assert.equal(env.task(missedStart.id).status, 'scheduled', 'a never-started task stays scheduled');
+  assert.ok(env.notification(taskNotifId(missedFinish.id, 'end')), 'missed finish alert');
+  assert.equal(env.task(missedFinish.id).status, 'extended');
+  assert.ok(env.notification(taskNotifId(pausedOverFinish.id, 'end')), 'missed finish alert reaches a paused task too');
+  assert.equal(env.task(pausedOverFinish.id).status, 'paused', 'paused task stays paused');
+  assert.equal(env.task(pausedOverFinish.id).endReached, true);
+  assert.ok(env.notification(breakNotifId(missedBreak.id, 'start', t0 - 5 * MIN)), 'missed break-start alert inside the break window');
+  noRepeatingAlarms(env);
+});
+
+scenario('Hygiene: alerts for tasks finished, started, resumed, or deleted from the app UI are cleared', async () => {
+  const t0 = baseTime();
+
+  { // start alert cleared when the task is started from the popup (storage-only path)
+    const env = createEnv(t0);
+    const task = makeTask({ status: 'scheduled', start: isoAt(t0 + 5 * MIN), end: isoAt(t0 + 60 * MIN) });
+    env.seed({ tasks: [task], settings: {}, countdown: { endsAt: null } });
+    await env.onInstalled();
+    env.advance(5 * MIN);
+    await env.fireAllDue();
+    assert.ok(env.notification(taskNotifId(task.id, 'start')));
+    await env.save({ tasks: [{ ...task, status: 'active' }] });
+    assert.equal(env.notification(taskNotifId(task.id, 'start')), undefined, 'stale start alert pruned after manual start');
+  }
+
+  { // finish alert cleared when the task is finished from the app editor
+    const env = createEnv(t0);
+    const task = makeTask({ status: 'active', start: isoAt(t0 - HOUR), end: isoAt(t0 + 5 * MIN) });
+    env.seed({ tasks: [task], settings: {}, countdown: { endsAt: null } });
+    await env.onInstalled();
+    env.advance(5 * MIN);
+    await env.fireAllDue();
+    assert.ok(env.notification(taskNotifId(task.id, 'end')));
+    await env.save({ tasks: [{ ...task, status: 'completed', actualEnd: isoAt(t0 + 6 * MIN) }] });
+    assert.equal(env.notification(taskNotifId(task.id, 'end')), undefined, 'stale finish alert pruned after manual finish');
+  }
+
+  { // alerts cleared when the task is deleted
+    const env = createEnv(t0);
+    const task = makeTask({ status: 'scheduled', start: isoAt(t0 + 5 * MIN), end: isoAt(t0 + 60 * MIN) });
+    env.seed({ tasks: [task], settings: {}, countdown: { endsAt: null } });
+    await env.onInstalled();
+    env.advance(5 * MIN);
+    await env.fireAllDue();
+    assert.ok(env.notification(taskNotifId(task.id, 'start')));
+    await env.save({ tasks: [] });
+    assert.equal(env.notificationsAll().size, 0, 'alerts for deleted tasks are pruned');
+  }
+
+  { // break-end alert cleared when the task is resumed from the app editor
+    const env = createEnv(t0);
+    const breakStart = t0 + 5 * MIN;
+    const breakEnd = t0 + 15 * MIN;
+    const task = makeTask({
+      status: 'active',
+      start: isoAt(t0 - HOUR),
+      end: isoAt(t0 + 2 * HOUR),
+      breaks: [{ start: isoAt(breakStart), end: isoAt(breakEnd) }]
+    });
+    env.seed({ tasks: [task], settings: {}, countdown: { endsAt: null } });
+    await env.onInstalled();
+    env.advance(5 * MIN);
+    await env.fireAllDue();
+    await env.clickButton(breakNotifId(task.id, 'start', breakStart), 0); // Begin
+    env.advance(10 * MIN);
+    await env.fireAllDue();
+    assert.ok(env.notification(breakNotifId(task.id, 'end', breakEnd)));
+    await env.save({ tasks: [{ ...task, status: 'active', pausedAt: null, breaks: [...task.breaks, { start: isoAt(t0 + 5 * MIN), end: isoAt(t0 + 15 * MIN) }] }] });
+    assert.equal(env.notification(breakNotifId(task.id, 'end', breakEnd)), undefined, 'stale break-end alert pruned after manual resume');
+  }
+});
+
+scenario('Silent mode suppresses alerts, clears ones already shown, and rebuilding restores them', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const task = makeTask({ status: 'scheduled', start: isoAt(t0 + 15 * MIN), end: isoAt(t0 + 60 * MIN) });
+  env.seed({ tasks: [task], settings: {}, countdown: { endsAt: t0 + 10 * MIN } });
+  await env.onInstalled();
+  env.advance(10 * MIN);
+  await env.fireAllDue();
+  assert.ok(env.notification(COUNTDOWN_NOTIF), 'alert shown while sound mode is on');
+
+  await env.save({ settings: { silentNotifications: true } });
+  assert.equal(env.notificationsAll().size, 0, 'enabling silent mode clears visible alerts');
+  env.advance(2 * MIN); // still before the task's start time
+  await env.fireAllDue();
+  assert.equal(env.notificationsAll().size, 0, 'silent mode suppresses new alerts');
+
+  await env.save({ settings: { silentNotifications: false } });
+  assert.ok(env.alarmByName(`task-start-${task.id}`), 'alarms rebuilt when silent mode is turned off');
+  env.advance(3 * MIN);
+  await env.fireAllDue();
+  assert.ok(env.notification(taskNotifId(task.id, 'start')), 'alerts resume after silent mode is turned off');
+});
+
+scenario('Night rollover: leftovers are cleaned and their alerts cleared', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const task = makeTask({ status: 'active', start: isoAt(t0 - HOUR), end: isoAt(t0 + 30 * MIN) });
+  env.seed({ tasks: [task], settings: {}, countdown: { endsAt: null } });
+  await env.onInstalled();
+  env.advance(30 * MIN);
+  await env.fireAllDue();
+  assert.equal(env.task(task.id).status, 'extended');
+  assert.ok(env.alarmByName('midnight-task-cleanup'));
+
+  env.advance(11 * HOUR); // to local midnight
+  await env.fireAllDue();
+  assert.equal(env.tasks().length, 0, 'previous-day tasks removed at midnight');
+  assert.equal(env.notificationsAll().size, 0, 'their alerts cleared');
+  assert.deepEqual(env.alarmsAll().filter(a => a.name.includes(task.id)), []);
+  const midnight = env.alarmByName('midnight-task-cleanup');
+  assert.ok(midnight && midnight.when > env.clock.now, 'next midnight re-armed');
+  noRepeatingAlarms(env);
+});
+
+scenario('Clicking a task alert body opens the workspace; clicking the timer alert dismisses it', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const task = makeTask({ status: 'scheduled', start: isoAt(t0 + 5 * MIN), end: isoAt(t0 + 60 * MIN) });
+  env.seed({ tasks: [task], settings: {}, countdown: { endsAt: t0 + 5 * MIN } });
+  await env.onInstalled();
+  env.advance(5 * MIN);
+  await env.fireAllDue();
+
+  await env.bodyClick(taskNotifId(task.id, 'start'));
+  assert.deepEqual(env.tabsOpened(), [{ url: 'chrome-extension://offline-workspace/app.html' }]);
+
+  await env.bodyClick(COUNTDOWN_NOTIF);
+  assert.equal(env.notification(COUNTDOWN_NOTIF), undefined, 'body click also ends the timer occurrence');
+  assert.equal(env.countdown().dismissed, true);
+});

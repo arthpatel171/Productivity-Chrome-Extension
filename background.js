@@ -47,6 +47,14 @@ async function getState() {
 }
 async function scheduleAllTasks() {
   const state = await getState();
+  const countdown = state.countdown || {};
+  if (countdown.endsAt && countdown.endsAt <= Date.now() && !countdown.dismissed) {
+    // The countdown reached zero while the browser was closed. Deliver the missed
+    // completion alert now instead of leaving the timer stuck at 00:00:00.
+    state.countdown = { ...countdown, endsAt: null, remaining: 0, alarmActive: true, dismissed: false };
+    await chrome.storage.local.set({ countdown: state.countdown });
+    await showCountdownNotification();
+  }
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const currentTasks = state.tasks || [];
   const removedTasks = currentTasks.filter(task => {
@@ -97,8 +105,10 @@ async function scheduleAllTasks() {
     if (task.status === 'completed') continue;
     const start = new Date(task.start).getTime();
     const end = new Date(task.end).getTime();
-    if (start > Date.now()) await chrome.alarms.create(START_ALARM(task.id), { when: start });
-    if (!['extended', 'paused'].includes(task.status) && !task.delayed && end > Date.now()) await chrome.alarms.create(END_ALARM(task.id), { when: end });
+    if (start > Date.now() && task.status === 'scheduled' && !task.delayed) await chrome.alarms.create(START_ALARM(task.id), { when: start });
+    // Finish alerts are only for started tasks that are still unfinished; a task paused
+    // mid-break counts as unfinished, so its end alarm must survive the pause.
+    if (['active', 'paused', 'running', 'in-progress'].includes(task.status) && !task.delayed && end > Date.now()) await chrome.alarms.create(END_ALARM(task.id), { when: end });
 
     for (const b of task.breaks || []) {
       const bStart = new Date(b.start).getTime();
@@ -107,12 +117,15 @@ async function scheduleAllTasks() {
         await chrome.alarms.create(BREAK_START_ALARM(task.id, bStart), { when: bStart });
       }
       if (!Number.isNaN(bEnd) && bEnd > Date.now()) {
-        await chrome.alarms.create(BREAK_END_ALARM(task.id, bStart), { when: bEnd });
+        await chrome.alarms.create(BREAK_END_ALARM(task.id, bEnd), { when: bEnd });
       }
     }
   }
-  if (state.tasks?.some(task => task.status === 'extended')) await chrome.alarms.create(TASK_TICK, { periodInMinutes: 1 });
+  // Chrome clamps repeating alarms below 30 minutes, so the extension tick is a
+  // self-re-arming one-shot instead of a 1-minute repeating alarm.
+  if (state.tasks?.some(task => task.status === 'extended')) await chrome.alarms.create(TASK_TICK, { when: Date.now() + 60 * 1000 });
   if (state.countdown?.endsAt > Date.now()) await chrome.alarms.create(COUNTDOWN_ALARM, { when: state.countdown.endsAt });
+  await pruneStaleNotifications(state);
 }
 
 chrome.alarms.onAlarm.addListener(alarm => {
@@ -131,6 +144,9 @@ async function handleAlarm(alarm) {
   if (alarm.name === TASK_TICK) {
     const state = await getState();
     if (shiftExtendedTasks(state)) await chrome.storage.local.set({ tasks: state.tasks });
+    if ((state.tasks || []).some(task => task.status === 'extended')) {
+      await chrome.alarms.create(TASK_TICK, { when: Date.now() + 60 * 1000 });
+    }
     return;
   }
 
@@ -152,16 +168,21 @@ async function handleAlarm(alarm) {
     if (!task || task.status === 'completed') return;
 
     if (kind === 'start') {
-      if (['active', 'extended'].includes(task.status) && !task.delayed) {
+      if (['active', 'extended', 'running', 'in-progress'].includes(task.status) && !task.delayed) {
         await showBreakNotification(task, breakTime, 'start');
       }
       return;
     }
 
     if (kind === 'end' || kind === 'snooze') {
-      // Notification only appears if the task is active
-      if (['active', 'extended', 'paused'].includes(task.status) && !task.delayed) {
+      // Notification only appears if the task is not completed and not delayed
+      if (['active', 'extended', 'paused', 'running', 'in-progress'].includes(task.status) && !task.delayed) {
         await showBreakNotification(task, breakTime, 'end');
+        // Chrome clamps repeating alarms below 30 minutes, so every snooze firing
+        // re-arms the next 5-minute one-shot alert until the user clicks Resume.
+        if (kind === 'snooze' && task.status === 'paused') {
+          await chrome.alarms.create(BREAK_SNOOZE_ALARM(task.id, breakTime), { when: Date.now() + 5 * 60 * 1000 });
+        }
       }
       return;
     }
@@ -173,8 +194,17 @@ async function handleAlarm(alarm) {
   const state = await getState();
   const task = (state.tasks || []).find(item => item.id === match[2]);
   if (!task || task.status === 'completed') return;
-  if (match[1] === 'end' && task.status === 'paused') return;
-  if (match[1] === 'end') task.status = 'extended';
+  if (match[1] === 'start') {
+    // Only tasks scheduled for a later start alert here; started or delayed tasks stay silent.
+    if (task.delayed || task.status !== 'scheduled') return;
+  } else {
+    // A finish alert is for started, unfinished tasks. A task paused mid-break is still
+    // unfinished, so it alerts too and stays paused; a task that never started stays
+    // scheduled and silent.
+    if (task.delayed || !['active', 'paused', 'running', 'in-progress'].includes(task.status)) return;
+    if (task.status === 'paused') task.endReached = true;
+    else task.status = 'extended';
+  }
   task.reminded = { ...(task.reminded || {}), [match[1]]: true };
   await chrome.storage.local.set({ tasks: state.tasks });
   await showTaskNotification(task, match[1]);
@@ -191,8 +221,9 @@ async function checkMissedTasks() {
       task.reminded = { ...(task.reminded || {}), start: true };
       await showTaskNotification(task, 'start');
     }
-    if (!['extended', 'paused'].includes(task.status) && !task.delayed && end <= current && !task.reminded?.end) {
-      task.status = 'extended';
+    if (['active', 'paused', 'running', 'in-progress'].includes(task.status) && !task.delayed && end <= current && !task.reminded?.end) {
+      if (task.status === 'paused') task.endReached = true;
+      else task.status = 'extended';
       task.reminded = { ...(task.reminded || {}), end: true };
       await showTaskNotification(task, 'end');
     }
@@ -200,7 +231,7 @@ async function checkMissedTasks() {
       const bStart = new Date(b.start).getTime();
       const bEnd = new Date(b.end).getTime();
       const bKey = `break-start-${bStart}`;
-      if (['active', 'extended'].includes(task.status) && !task.delayed && bStart <= current && bEnd > current && !task.reminded?.[bKey]) {
+      if (['active', 'extended', 'running', 'in-progress'].includes(task.status) && !task.delayed && bStart <= current && bEnd > current && !task.reminded?.[bKey]) {
         task.reminded = { ...(task.reminded || {}), [bKey]: true };
         await showBreakNotification(task, bStart, 'start');
       }
@@ -224,7 +255,7 @@ function shiftExtendedTasks(state) {
       return;
     }
     const sourceEnd = new Date(source.end).getTime();
-    state.tasks.filter(task => task.id !== source.id && task.status !== 'completed' && new Date(task.start).getTime() >= sourceEnd).forEach(task => {
+    state.tasks.filter(task => task.id !== source.id && task.status !== 'completed' && !task.delayed && new Date(task.start).getTime() >= sourceEnd).forEach(task => {
       const baseStart = new Date(task.originalStart || task.start).getTime();
       const baseEnd = new Date(task.originalEnd || task.end).getTime();
       const desiredStart = baseStart + Math.max(0, current - sourceEnd);
@@ -250,7 +281,7 @@ async function showCountdownNotification() {
     type: 'basic',
     iconUrl: ICON_URL,
     title: 'Timer complete',
-    message: 'Your countdown has reached zero.',
+    message: '',
     priority: 2,
     requireInteraction: true,
     buttons: [{ title: 'Dismiss' }]
@@ -268,7 +299,7 @@ async function showTaskNotification(task, kind) {
         type: 'basic',
         iconUrl: ICON_URL,
         title: task.title || 'Task starting',
-        message: 'This task is scheduled to start now.',
+        message: '',
         priority: 2,
         requireInteraction: true,
         buttons: [{ title: 'Start now' }, { title: 'Delay' }]
@@ -277,10 +308,10 @@ async function showTaskNotification(task, kind) {
         type: 'basic',
         iconUrl: ICON_URL,
         title: task.title || 'Task finish time',
-        message: 'The scheduled finish time has arrived.',
+        message: '',
         priority: 2,
         requireInteraction: true,
-        buttons: [{ title: 'Finish' }, { title: 'Extend' }]
+        buttons: [{ title: 'Extend' }, { title: 'Finish' }]
       };
   await chrome.notifications.create(TASK_NOTIFICATION(task.id, kind), options);
 }
@@ -306,7 +337,7 @@ async function showBreakNotification(task, breakTime, kind) {
         type: 'basic',
         iconUrl: ICON_URL,
         title: 'Time to resume ' + (task.title || 'task'),
-        message: 'Your scheduled break has ended.',
+        message: '',
         priority: 2,
         requireInteraction: true,
         buttons: [{ title: 'Resume' }, { title: 'Snooze' }]
@@ -321,6 +352,33 @@ async function clearTaskBreakNotifications(taskId) {
       await chrome.notifications.clear(notifId);
     }
   }
+}
+
+async function pruneStaleNotifications(state) {
+  const notifications = await chrome.notifications.getAll();
+  const tasksById = new Map((state.tasks || []).map(task => [task.id, task]));
+  const stale = [];
+  for (const id of Object.keys(notifications || {})) {
+    const breakMatch = id.match(/^offline-workspace-task-break-(start|end)-(.+)-(\d+)$/);
+    const taskMatch = breakMatch ? null : id.match(/^offline-workspace-task-(start|end)-(.+)$/);
+    if (!breakMatch && !taskMatch) continue;
+    const taskId = (breakMatch || taskMatch)[2];
+    const task = tasksById.get(taskId);
+    if (!task || task.status === 'completed' || task.delayed) { stale.push(id); continue; }
+    if (breakMatch) {
+      const kind = breakMatch[1];
+      const time = Number(breakMatch[3]);
+      if (task.status === 'scheduled') { stale.push(id); continue; }
+      if (kind === 'start' && !['active', 'extended', 'running', 'in-progress'].includes(task.status)) { stale.push(id); continue; }
+      if (kind === 'end' && task.status !== 'paused') { stale.push(id); continue; }
+      const stillScheduled = (task.breaks || []).some(b => new Date(kind === 'start' ? b.start : b.end).getTime() === time);
+      if (!stillScheduled) stale.push(id);
+      continue;
+    }
+    if (taskMatch[1] === 'start' && task.status !== 'scheduled') stale.push(id);
+    if (taskMatch[1] === 'end' && task.status === 'scheduled') stale.push(id);
+  }
+  await Promise.all(stale.map(id => chrome.notifications.clear(id)));
 }
 
 async function clearTaskNotifications(taskId) {
@@ -366,11 +424,18 @@ async function handleMessage(message) {
     }
     if (message.action === 'break-cancel') {
       const bTime = Number(message.breakTime);
+      const interval = (task.breaks || []).find(b => new Date(b.start).getTime() === bTime);
+      const bEnd = interval ? new Date(interval.end).getTime() : null;
       task.breaks = (task.breaks || []).filter(b => new Date(b.start).getTime() !== bTime);
       await chrome.notifications.clear(BREAK_NOTIFICATION(task.id, message.breakTime, 'start'));
       await chrome.alarms.clear(BREAK_START_ALARM(task.id, message.breakTime));
       await chrome.alarms.clear(BREAK_END_ALARM(task.id, message.breakTime));
       await chrome.alarms.clear(BREAK_SNOOZE_ALARM(task.id, message.breakTime));
+      if (bEnd) {
+        await chrome.notifications.clear(BREAK_NOTIFICATION(task.id, bEnd, 'end'));
+        await chrome.alarms.clear(BREAK_END_ALARM(task.id, bEnd));
+        await chrome.alarms.clear(BREAK_SNOOZE_ALARM(task.id, bEnd));
+      }
       await chrome.storage.local.set({ tasks: state.tasks });
       await scheduleAllTasks();
       return;
@@ -389,13 +454,14 @@ async function handleMessage(message) {
       return;
     }
     if (message.action === 'break-snooze') {
-      if (['active', 'extended'].includes(task.status)) {
+      if (['active', 'extended', 'running', 'in-progress'].includes(task.status)) {
         task.status = 'paused';
         task.pausedAt = task.pausedAt || new Date().toISOString();
       }
+      // One-shot alarm that re-arms itself on each firing. Chrome clamps repeating
+      // alarms below 30 minutes, which would break the 5-minute cadence.
       await chrome.alarms.create(BREAK_SNOOZE_ALARM(task.id, message.breakTime), {
-        when: Date.now() + 5 * 60 * 1000,
-        periodInMinutes: 5
+        when: Date.now() + 5 * 60 * 1000
       });
       await chrome.notifications.clear(BREAK_NOTIFICATION(task.id, message.breakTime, 'end'));
       await chrome.storage.local.set({ tasks: state.tasks });
@@ -474,7 +540,7 @@ async function handleNotificationAction(notificationId, buttonIndex) {
   if (!match) return;
   const action = match[1] === 'start'
     ? (buttonIndex === 0 ? 'start' : 'delay')
-    : (buttonIndex === 0 ? 'finish' : 'extend');
+    : (buttonIndex === 0 ? 'extend' : 'finish');
   await handleMessage({ type: 'TASK_ACTION', taskId: match[2], action });
 }
 

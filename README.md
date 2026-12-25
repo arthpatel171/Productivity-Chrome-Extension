@@ -34,6 +34,14 @@ Offline workspace for scheduling tasks, tracking time, and organizing notes-all 
 - Use **Time tools** to use the stopwatch and countdown timer.
 - Use **Import/Export** to back up or restore workspace data.
 
+## Notifications
+
+- **Timer**: a notification appears when a countdown reaches 00:00:00; **Dismiss** ends that alert.
+- **Task start**: tasks scheduled for a later start alert when their start time arrives with **Start now** and **Delay**. A delayed task stays scheduled and slides down the timeline until you start it manually, without recurring popups.
+- **Task finish**: when a started task's finish time passes and it is unfinished (including while on a break), a notification offers **Extend** (the task keeps growing and pushes later tasks back) and **Finish**, without recurring popups.
+- **Breaks**: at a scheduled break start, **Begin** or **Cancel** (Cancel removes that break); at the break end, **Resume** or **Snooze** (Snooze repeats the alert every 5 minutes until you resume).
+- Turn everything off with the **Silent notifications** toggle in the browser action popup.
+
 ## Privacy and Storage
 
 This extension stores notes, tasks, timers, and settings in Chrome's local extension storage. It does not require an account or send workspace data to a server.
@@ -41,6 +49,16 @@ This extension stores notes, tasks, timers, and settings in Chrome's local exten
 ## Development
 
 Load the repository as an unpacked extension after making changes. Reload the extension from `chrome://extensions` to test updated code.
+
+### Automated tests
+
+The notification and scheduling logic is covered by an offline test suite that needs no browser and no dependencies:
+
+```
+node tests/run-tests.js
+```
+
+(or `npm test`). The harness loads `background.js` into a sandbox with fake Chrome storage/alarm/notification APIs and a virtual clock, then drives every scenario from `browsernotificationrequirements.md`: timer alerts at zero, task start (Start now / Delay), finish (Extend / Finish), break Begin / Cancel / Resume, 5-minute snooze repetition, missed alerts after a browser restart, stale-alert cleanup, silent mode, and night rollover. `app.js` exposes its pure scheduling helpers (`delayedAnchors`, `syncExtendedTasks`, etc.) for unit testing without the DOM; the browser build is unaffected.
 
 ## Technologies
 

@@ -563,6 +563,21 @@ function applyTypingShortcut(editor) {
 
 function dayBounds() { const start = new Date(); start.setHours(0, 0, 0, 0); return { start, end: new Date(start.getTime() + 86400000) }; }
 function isFromPreviousDay(task) { const start = new Date(task.start); if (!isValidDate(start)) return false; const today = new Date(); today.setHours(0, 0, 0, 0); return start < today; }
+function delayedAnchors(tasks = []) {
+  const anchors = new Map();
+  const delayed = tasks
+    .filter(task => task.delayed && task.status !== 'completed' && isValidDate(task.start) && isValidDate(task.end))
+    .sort((first, second) => new Date(first.start) - new Date(second.start));
+  let anchor = now();
+  delayed.forEach(task => {
+    const scheduledStart = new Date(task.start).getTime();
+    const duration = Math.max(0, new Date(task.end).getTime() - scheduledStart);
+    anchor = Math.max(anchor, scheduledStart);
+    anchors.set(task.id, { start: anchor, end: anchor + duration });
+    anchor += duration;
+  });
+  return anchors;
+}
 function taskDisplayEnd(task) {
   if (task.status === 'active') return new Date(task.end).getTime();
   if (task.status === 'paused') return now();
@@ -610,7 +625,9 @@ function renderTasks() {
   for (let minute = startMinutes; minute <= endMinutes; minute += 30) { const label = document.createElement('span'); label.textContent = minute === 1440 ? '11:59 PM' : formatMinutes(minute); label.style.top = `${calendarMinuteOffset(minute, startMinutes)}px`; axis.appendChild(label); }
   const grid = document.createElement('div'); grid.className = 'calendar-grid'; for (let minute = startMinutes; minute <= endMinutes; minute += 30) { const line = document.createElement('i'); line.style.top = `${calendarMinuteOffset(minute, startMinutes)}px`; grid.appendChild(line); }
   const events = document.createElement('div'); events.className = 'calendar-events';
-  state.tasks.filter(task => isValidDate(task.start) && isValidDate(task.end) && sameLocalDay(new Date(task.start), new Date(task.end)) && sameLocalDay(new Date(task.start), day.start) && new Date(task.start) < day.end && taskDisplayEnd(task) > day.start.getTime() + startMinutes * 60000 && new Date(task.start).getTime() < day.start.getTime() + endMinutes * 60000).forEach(task => renderTaskEvent(events, task, day.start, startMinutes, endMinutes));
+  const delayedSlots = delayedAnchors(state.tasks);
+  const taskSlot = task => delayedSlots.get(task.id) || { start: new Date(task.start).getTime(), end: taskDisplayEnd(task) };
+  state.tasks.filter(task => isValidDate(task.start) && isValidDate(task.end) && sameLocalDay(new Date(task.start), new Date(task.end)) && sameLocalDay(new Date(task.start), day.start) && new Date(task.start) < day.end && taskSlot(task).end > day.start.getTime() + startMinutes * 60000 && taskSlot(task).start < day.start.getTime() + endMinutes * 60000).forEach(task => renderTaskEvent(events, task, day.start, startMinutes, endMinutes, delayedSlots.get(task.id)));
   const marker = document.createElement('b'); marker.className = 'current-time-marker'; marker.style.top = `${calendarMinuteOffset((now() - day.start.getTime()) / 60000, startMinutes)}px`;
   timeline.append(axis, grid, events, marker); body.appendChild(timeline); calendar.appendChild(body); body.scrollTop = calendarScrollTop; body.addEventListener('scroll', () => { calendarScrollTop = body.scrollTop; });
 }
@@ -753,8 +770,9 @@ function parseClockEditor(editor) {
   if (hour < 1 || hour > 12) return null;
   return ((hour % 12) + (editor.period.value === 'PM' ? 12 : 0)) * 60 + Number(match[2]);
 }
-function renderTaskEvent(events, task, dayStart, visibleStart, visibleEnd) {
-  const start = Math.max(new Date(task.start).getTime(), dayStart.getTime() + visibleStart * 60000); const end = Math.min(taskDisplayEnd(task), dayStart.getTime() + visibleEnd * 60000); if (end <= start) return;
+function renderTaskEvent(events, task, dayStart, visibleStart, visibleEnd, anchor = null) {
+  const slot = anchor || { start: new Date(task.start).getTime(), end: taskDisplayEnd(task) };
+  const start = Math.max(slot.start, dayStart.getTime() + visibleStart * 60000); const end = Math.min(slot.end, dayStart.getTime() + visibleEnd * 60000); if (end <= start) return;
   const event = document.createElement('article'); event.className = `calendar-event task-${task.status || 'scheduled'}${task.status === 'extended' ? ' is-extended' : ''}`; event.style.setProperty('--task-color', task.color || '#234f7d'); event.style.top = `${calendarMinuteOffset((start - dayStart.getTime()) / 60000, visibleStart)}px`; event.style.height = `${(end - start) / 60000 * CALENDAR_PIXELS_PER_MINUTE}px`;
   const breaks = taskBreaks(task, end).map(item => ({ start: Math.max(start, item.start), end: Math.min(end, item.end) })).filter(item => item.end > item.start);
   const segments = []; let cursor = start;
@@ -768,18 +786,19 @@ function renderTaskEvent(events, task, dayStart, visibleStart, visibleEnd) {
   const label = document.createElement('div'); label.className = 'calendar-event-label'; label.innerHTML = `<strong>${escapeHtml(task.title)}</strong><span>${formatClock(new Date(start))} - ${formatClock(new Date(end))}</span>`; event.appendChild(label);
   event.title = task.title; event.tabIndex = 0; event.addEventListener('click', () => editTask(task)); event.addEventListener('keydown', keyboardEvent => { if (keyboardEvent.key === 'Enter' || keyboardEvent.key === ' ') { keyboardEvent.preventDefault(); editTask(task); } }); events.appendChild(event);
 }
-function syncExtendedTasks() {
+function syncExtendedTasks(source = state) {
   const current = now(); let changed = false;
-  state.tasks.filter(task => task.status === 'extended').sort((a, b) => new Date(a.end) - new Date(b.end)).forEach(extended => {
+  source.tasks.filter(task => task.status === 'extended').sort((a, b) => new Date(a.end) - new Date(b.end)).forEach(extended => {
     const taskDayEnd = new Date(extended.start); taskDayEnd.setHours(23, 59, 59, 999);
     if (current >= taskDayEnd.getTime()) { extended.status = 'completed'; extended.actualEnd = taskDayEnd.toISOString(); extended.completedAt = extended.actualEnd; changed = true; return; }
     const extensionEnd = current; const base = new Date(extended.end).getTime();
-    state.tasks.filter(task => task.id !== extended.id && task.status !== 'completed' && new Date(task.start).getTime() >= base).forEach(task => {
+    source.tasks.filter(task => task.id !== extended.id && task.status !== 'completed' && !task.delayed && new Date(task.start).getTime() >= base).forEach(task => {
       const duration = new Date(task.end).getTime() - new Date(task.start).getTime(); const desiredStart = new Date(task.originalStart || task.start).getTime() + Math.max(0, extensionEnd - base);
       if (new Date(task.start).getTime() !== desiredStart) { task.originalStart = task.originalStart || task.start; task.originalEnd = task.originalEnd || task.end; task.start = new Date(desiredStart).toISOString(); task.end = new Date(desiredStart + duration).toISOString(); changed = true; }
     });
   });
   if (changed) saveTasks();
+  return changed;
 }
 function setTaskAmPm(type, period) {
   const form = $('#task-form');
@@ -1270,6 +1289,9 @@ function wireEvents() {
 
     if (taskBeingEdited) {
       Object.assign(taskBeingEdited, values);
+      taskBeingEdited.delayed = false;
+      taskBeingEdited.reminded = { ...(taskBeingEdited.reminded || {}), start: false, end: false };
+      taskBeingEdited.endReached = false;
     } else {
       state.tasks.push({
         id: crypto.randomUUID(),
@@ -1562,9 +1584,14 @@ function handleStorageChanges(changes) {
   }
 }
 
-wireEvents();
-loadState();
-chrome.storage.onChanged.addListener(handleStorageChanges);
-window.addEventListener('focus', () => {
+if (typeof document !== 'undefined') {
+  wireEvents();
   loadState();
-});
+  chrome.storage.onChanged.addListener(handleStorageChanges);
+  window.addEventListener('focus', () => {
+    loadState();
+  });
+} else if (typeof module !== 'undefined' && module.exports) {
+  // Node test entry point: expose the pure scheduling helpers without starting the UI.
+  module.exports = { delayedAnchors, syncExtendedTasks, taskElapsedWindow, taskBreaks, taskDisplayEnd, parseTimeOnDate, formatDuration, formatElapsedDuration };
+}
