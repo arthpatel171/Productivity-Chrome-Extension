@@ -29,6 +29,21 @@ function reportBackgroundError(error) {
   console.error('Offline Workspace background error:', error);
 }
 
+function shouldRemovePreviousDayTask(task, today = new Date()) {
+  const start = new Date(task.start);
+  if (Number.isNaN(start.getTime())) return false;
+  const todayStart = new Date(today);
+  todayStart.setHours(0, 0, 0, 0);
+  if (start >= todayStart) return false;
+
+  const status = String(task.status || '').toLowerCase().replaceAll('_', '-');
+  if (status === 'completed') return true;
+  if (task.delayed || ['active', 'extended', 'paused', 'running', 'in-progress'].includes(status)) return false;
+
+  const end = new Date(task.end);
+  return Number.isNaN(end.getTime()) || end < todayStart;
+}
+
 async function getState() {
   const result = await chrome.storage.local.get(['tasks', 'settings', 'countdown', 'todoState']);
   let tasks = result.tasks;
@@ -55,12 +70,8 @@ async function scheduleAllTasks() {
     await chrome.storage.local.set({ countdown: state.countdown });
     await showCountdownNotification();
   }
-  const today = new Date(); today.setHours(0, 0, 0, 0);
   const currentTasks = state.tasks || [];
-  const removedTasks = currentTasks.filter(task => {
-    const start = new Date(task.start);
-    return !Number.isNaN(start.getTime()) && start < today;
-  });
+  const removedTasks = currentTasks.filter(task => shouldRemovePreviousDayTask(task));
   state.tasks = currentTasks.filter(task => !removedTasks.includes(task));
   if (removedTasks.length) {
     await chrome.storage.local.set({ tasks: state.tasks });
@@ -245,15 +256,6 @@ function shiftExtendedTasks(state) {
   const current = Date.now();
   let changed = false;
   extended.forEach(source => {
-    const sourceDayEnd = new Date(source.start);
-    sourceDayEnd.setHours(23, 59, 59, 999);
-    if (current >= sourceDayEnd.getTime()) {
-      source.status = 'completed';
-      source.actualEnd = sourceDayEnd.toISOString();
-      source.completedAt = source.actualEnd;
-      changed = true;
-      return;
-    }
     const sourceEnd = new Date(source.end).getTime();
     state.tasks.filter(task => task.id !== source.id && task.status !== 'completed' && !task.delayed && new Date(task.start).getTime() >= sourceEnd).forEach(task => {
       const baseStart = new Date(task.originalStart || task.start).getTime();
@@ -395,8 +397,14 @@ async function clearTaskNotifications(taskId) {
     .map(a => chrome.alarms.clear(a.name)));
 }
 
-chrome.runtime.onMessage.addListener(message => {
-  handleMessage(message).catch(reportBackgroundError);
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  handleMessage(message)
+    .then(() => sendResponse({ ok: true }))
+    .catch(error => {
+      reportBackgroundError(error);
+      sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) });
+    });
+  return true;
 });
 async function handleMessage(message) {
   if (message.type === 'START_COUNTDOWN') {
@@ -443,7 +451,7 @@ async function handleMessage(message) {
     if (message.action === 'break-resume') {
       const resumedAt = new Date().toISOString();
       if (task.status === 'paused') {
-        if (task.pausedAt) task.breaks = [...(task.breaks || []), { start: task.pausedAt, end: resumedAt }];
+        if (task.pausedAt) task.actualBreaks = [...(task.actualBreaks || []), { start: task.pausedAt, end: resumedAt }];
         task.pausedAt = null;
         task.status = new Date(task.end).getTime() <= Date.now() ? 'extended' : 'active';
       }
@@ -471,7 +479,7 @@ async function handleMessage(message) {
     if (message.action === 'finish') {
       const endedAt = new Date().toISOString();
       if (task.status === 'paused' && task.pausedAt) {
-        task.breaks = [...(task.breaks || []), { start: task.pausedAt, end: endedAt }];
+        task.actualBreaks = [...(task.actualBreaks || []), { start: task.pausedAt, end: endedAt }];
         task.pausedAt = null;
       }
       task.status = 'completed'; task.end = endedAt; task.actualEnd = task.end; task.completedAt = task.end;
@@ -496,7 +504,7 @@ async function handleMessage(message) {
     }
     if (message.action === 'resume' && task.status === 'paused') {
       const resumedAt = new Date().toISOString();
-      if (task.pausedAt) task.breaks = [...(task.breaks || []), { start: task.pausedAt, end: resumedAt }];
+      if (task.pausedAt) task.actualBreaks = [...(task.actualBreaks || []), { start: task.pausedAt, end: resumedAt }];
       task.pausedAt = null;
       task.status = new Date(task.end).getTime() <= Date.now() ? 'extended' : 'active';
       const allAlarms = await chrome.alarms.getAll();

@@ -48,10 +48,21 @@ $('#silent-notifications').addEventListener('change', async event => {
 $('#task-toggle').addEventListener('click', async () => {
   const task = (state.tasks || []).find(isActiveTask);
   if (!task) return;
-  await chrome.runtime.sendMessage({ type: 'TASK_ACTION', taskId: task.id, action: taskStatus(task) === 'paused' ? 'resume' : 'pause' });
-  await load();
+  await performTaskAction(task.id, taskStatus(task) === 'paused' ? 'resume' : 'pause', $('#task-toggle'));
 });
 $('#open-app').addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL('app.html') }));
+async function performTaskAction(taskId, action, control) {
+  control.disabled = true;
+  try {
+    const response = await chrome.runtime.sendMessage({ type: 'TASK_ACTION', taskId, action });
+    if (!response?.ok) throw new Error(response?.error || 'The task update was not confirmed.');
+    await load();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    $('#popup-status').textContent = `Task action failed: ${message}`;
+    control.disabled = false;
+  }
+}
 function renderStatus() {
   const panel = $('#popup-status-panel'); panel.replaceChildren();
   const toggle = $('#task-toggle');
@@ -76,7 +87,7 @@ function renderStatus() {
     const item = document.createElement('div'); const color = /^#[0-9a-f]{6}$/i.test(task.color || '') ? task.color : '#2f6fae'; item.style.backgroundColor = color; item.style.borderColor = color; item.className = 'popup-task';
     item.innerHTML = `<strong>${escapeHtml(task.title)}</strong><br>Start Time: ${formatDate(task.start)}<br><span class="${task.delayed ? 'late' : ''}">${task.status === 'paused' ? 'Task is paused.' : task.delayed ? 'Scheduled start time has passed.' : `Scheduled End Time: ${formatDate(task.end)}`}</span>`;
     if (isActiveTask(task) || task.delayed) {
-      const action = document.createElement('button'); action.type = 'button'; action.className = 'primary'; action.textContent = task.delayed ? 'Start' : 'Finish task'; action.addEventListener('click', async () => { await chrome.runtime.sendMessage({ type: 'TASK_ACTION', taskId: task.id, action: task.delayed ? 'start' : 'finish' }); await load(); }); item.appendChild(action);
+      const action = document.createElement('button'); action.type = 'button'; action.className = 'primary'; action.textContent = task.delayed ? 'Start' : 'Finish task'; action.addEventListener('click', () => performTaskAction(task.id, task.delayed ? 'start' : 'finish', action)); item.appendChild(action);
     }
     panel.appendChild(item);
   });

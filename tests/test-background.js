@@ -233,6 +233,18 @@ scenario('Task finish: Finish completes the task and clears all alerts and alarm
   assert.deepEqual(env.alarmsAll().filter(a => a.name.includes(task.id)), []);
 });
 
+scenario('Popup task action waits for background completion before acknowledging', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const task = makeTask({ status: 'active', start: isoAt(t0 - HOUR), end: isoAt(t0 + HOUR) });
+  env.seed({ tasks: [task], settings: {}, countdown: { endsAt: null } });
+
+  const response = await env.send({ type: 'TASK_ACTION', taskId: task.id, action: 'finish' });
+
+  assert.deepEqual(response, { ok: true });
+  assert.equal(env.task(task.id).status, 'completed', 'the completion is stored before the popup receives success');
+});
+
 scenario('Task finish: a task paused mid-break still gets the finish alert and stays paused', async () => {
   const t0 = baseTime();
   const env = createEnv(t0);
@@ -385,7 +397,8 @@ scenario('Breaks: Snooze repeats the same alert every 5 minutes via self-re-armi
   assert.equal(env.task(task.id).status, 'active', 'Resume returns the task to active work');
   assert.equal(env.notification(breakNotifId(task.id, 'end', breakEnd)), undefined, 'alert cleared on Resume');
   assert.equal(env.alarmByName(`task-break-snooze-${task.id}-${breakEnd}`), undefined, 'snoozing stops on Resume');
-  assert.equal(env.task(task.id).breaks.length, 2, 'the taken break recorded as an interval');
+  assert.equal(env.task(task.id).breaks.length, 1, 'the scheduled break remains in the schedule');
+  assert.equal(env.task(task.id).actualBreaks.length, 1, 'the taken break is recorded separately');
   noRepeatingAlarms(env);
 });
 
@@ -532,11 +545,12 @@ scenario('Silent mode suppresses alerts, clears ones already shown, and rebuildi
   assert.ok(env.notification(taskNotifId(task.id, 'start')), 'alerts resume after silent mode is turned off');
 });
 
-scenario('Night rollover: leftovers are cleaned and their alerts cleared', async () => {
+scenario('Night rollover: active task survives and stale previous-day task is cleaned', async () => {
   const t0 = baseTime();
   const env = createEnv(t0);
   const task = makeTask({ status: 'active', start: isoAt(t0 - HOUR), end: isoAt(t0 + 30 * MIN) });
-  env.seed({ tasks: [task], settings: {}, countdown: { endsAt: null } });
+  const staleTask = makeTask({ status: 'scheduled', start: isoAt(t0 - HOUR), end: isoAt(t0 - 30 * MIN) });
+  env.seed({ tasks: [task, staleTask], settings: {}, countdown: { endsAt: null } });
   await env.onInstalled();
   env.advance(30 * MIN);
   await env.fireAllDue();
@@ -545,9 +559,9 @@ scenario('Night rollover: leftovers are cleaned and their alerts cleared', async
 
   env.advance(11 * HOUR); // to local midnight
   await env.fireAllDue();
-  assert.equal(env.tasks().length, 0, 'previous-day tasks removed at midnight');
-  assert.equal(env.notificationsAll().size, 0, 'their alerts cleared');
-  assert.deepEqual(env.alarmsAll().filter(a => a.name.includes(task.id)), []);
+  assert.deepEqual(env.tasks().map(item => item.id), [task.id], 'unfinished task stays in storage for popup and calendar detection');
+  assert.ok(env.notification(taskNotifId(task.id, 'end')), 'active task alert remains available');
+  assert.equal(env.notification(taskNotifId(staleTask.id, 'start')), undefined, 'stale task alert is cleared');
   const midnight = env.alarmByName('midnight-task-cleanup');
   assert.ok(midnight && midnight.when > env.clock.now, 'next midnight re-armed');
   noRepeatingAlarms(env);

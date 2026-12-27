@@ -173,8 +173,19 @@ function createEnv(startMs) {
     onInstalled: () => invokeAll(listeners.installed),
     onStartup: () => invokeAll(listeners.startup),
     async send(message) {
-      for (const fn of listeners.message) fn(clone(message));
+      let response;
+      let receivedResponse = false;
+      let responseChannelKeptOpen = false;
+      const sendResponse = value => {
+        response = clone(value);
+        receivedResponse = true;
+      };
+      for (const fn of listeners.message) {
+        if (fn(clone(message), {}, sendResponse) === true) responseChannelKeptOpen = true;
+      }
       await flush();
+      if (responseChannelKeptOpen && !receivedResponse) throw new Error('message listener kept the channel open without responding');
+      return response;
     },
     tabsOpened: () => clone(db.tabs)
   };

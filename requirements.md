@@ -185,7 +185,8 @@ Each task stores:
 - A status and optional actual start/completion timestamps.
 - Optional reminder state and original timestamps used when later tasks are
   shifted around an extended task.
-- Scheduled break times, distinct from actual breaks taken.
+- Scheduled break times in `breaks`, distinct from actual intervals in
+  `actualBreaks`.
 - The current break state, when paused, and recorded actual break intervals.
 
 Task statuses include:
@@ -237,6 +238,8 @@ Intervals that meet at the same timestamp do not overlap.
   created as active and starts immediately.
 - If the entered start time is later than the current local time, the new task
   is created as scheduled.
+- If both the entered start and end times are in the past, the new task is
+  created as completed, with its scheduled end recorded as its actual end.
 - A scheduled task does not accrue work time until the user chooses **Begin**.
   Beginning records its actual start separately from its planned start.
 - Delaying a task moves its planned start, end, and scheduled break times
@@ -355,13 +358,26 @@ Intervals that meet at the same timestamp do not overlap.
 - The current time is shown with a current-time marker.
 - The calendar body is vertically scrollable.
 - Calendar scroll position is preserved when the calendar rerenders.
+- The date in the calendar header follows the date at the top of the visible
+  timeline and advances after scrolling past midnight.
 - The calendar rerenders periodically while open.
+- The hour adjustment controls stay in a static footer outside the scrolling
+  timeline, with styling similar to the calendar header.
 
 ### 7.2 Automatic visible start
 
 - The timeline continues past midnight when an extended task and shifted tasks
   require after-midnight space. It adds successive after-midnight hours as
   needed rather than truncating tasks at 11:59 PM.
+- The **+** button at the bottom of the calendar adds one hour to the visible
+  timeline each time it is clicked.
+- The **−** button removes one hour and is disabled only when one hour remains
+  between the visible start and end.
+- After midnight, time-axis labels wrap to clock time without a day or date
+  indicator. When an hour is added, the midnight boundary is labeled 12:00 AM
+  and the end of the first added hour is labeled 12:59 AM.
+- The visible end time is retained for the current date and resets at the next
+  local day.
 - There is no visible-end textbox and no draggable calendar boundary.
 - The automatic visible start is calculated from the current local time rounded
   down to the preceding 30-minute boundary, capped at 8:00 AM.
@@ -399,8 +415,9 @@ Intervals that meet at the same timestamp do not overlap.
 - Actual break portions use the task color with diagonal dashed/hatched
   treatment, from the exact pause timestamp through the exact resume timestamp
   (or through the current time while the break remains active).
-- A task with an active break continues to grow on the timeline, but its
-  growing portion remains break-styled until the break ends.
+- A paused task event keeps its scheduled height. Its actual break portion is
+  dashed from the pause timestamp through the current time, without styling
+  future scheduled time as a break.
 - Clicking or keyboard-activating a task event opens its task details.
 
 ### 7.4 Extended tasks and later tasks
@@ -460,6 +477,8 @@ Intervals that meet at the same timestamp do not overlap.
   it is actually begun.
 - An unstarted delayed task contributes no time, even if its planned start
   time has passed.
+- A task scheduled to start in the future contributes no time until it actually
+  starts; future time and whitespace are excluded from the tracked total.
 - Whitespace between tasks and after a task finishes is not counted.
 - The chart clips work and break intervals to the displayed activity-day
   window. A task crossing midnight contributes only the interval portions
@@ -472,6 +491,8 @@ Intervals that meet at the same timestamp do not overlap.
   implementation; the four-hour threshold is strictly greater than four hours.
 - Each color's percentage is its total worked duration divided by the total
   worked and break duration of all included tasks.
+- The chart refreshes at least once per second so elapsed work on an active task
+  contributes through the current time without requiring another task action.
 - The Break legend entry displays the total break share using the same
   percentage format as color entries.
 - For example, three hours of red tasks and one hour of blue tasks produce a
@@ -495,6 +516,8 @@ Intervals that meet at the same timestamp do not overlap.
 - Midnight alone does not end an active task, truncate the timeline, or delete
   its data.
 - Tasks and actual break intervals crossing midnight remain continuous.
+- Unfinished active, paused, extended, and delayed tasks survive date rollover;
+  completed tasks and stale, unstarted tasks from prior days can be cleaned up.
 - The calendar can display successive days' hours as an extended schedule
   requires.
 - Activity-day chart totals use their day-window intersections, so a

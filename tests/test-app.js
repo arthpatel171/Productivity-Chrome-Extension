@@ -52,6 +52,8 @@ scenario('taskElapsedWindow and taskBreaks: delayed tasks track no time; breaks 
   assert.equal(app.taskElapsedWindow(delayed), null, 'a delayed (never started) task contributes no elapsed time');
   const futureTask = { id: 'f', status: 'scheduled', start: iso(nowMs + 30 * MIN), end: iso(nowMs + 60 * MIN) };
   assert.equal(app.taskElapsedWindow(futureTask), null);
+  const unstartedPastTask = { id: 'u', status: 'scheduled', start: iso(nowMs - 60 * MIN), end: iso(nowMs - 10 * MIN) };
+  assert.equal(app.taskElapsedWindow(unstartedPastTask), null, 'a scheduled task that was never started adds no tracked time');
   const done = { id: 'c', status: 'completed', start: iso(nowMs - 60 * MIN), end: iso(nowMs - 30 * MIN), actualEnd: iso(nowMs - 35 * MIN) };
   const window = app.taskElapsedWindow(done);
   assert.equal(window.start, nowMs - 60 * MIN);
@@ -69,35 +71,149 @@ scenario('taskElapsedWindow and taskBreaks: delayed tasks track no time; breaks 
   assert.equal(breaks[1].end, nowMs);
 });
 
-scenario('syncExtendedTasks: extended task pushes later tasks, leaves delayed ones alone, caps at day end', () => {
+scenario('Task creation status: tasks entirely in the past are completed', () => {
+  const current = new Date(2026, 11, 26, 22, 30);
+  const pastStart = new Date(2026, 11, 26, 9);
+  const pastEnd = new Date(2026, 11, 26, 10);
+  const futureEnd = new Date(2026, 11, 26, 23);
+
+  assert.equal(app.taskCreationStatus(pastStart, pastEnd, current, false), 'completed');
+  assert.equal(app.taskCreationStatus(pastStart, futureEnd, current, false), 'scheduled', 'a task ending in the future remains scheduled');
+  assert.equal(app.taskCreationStatus(current, futureEnd, current, true), 'active', 'a task starting now remains active');
+});
+
+scenario('taskActivityForDay: counts only elapsed work and breaks inside today', () => {
+  const nowMs = Date.now();
+  const dayStart = startOfToday();
+  const dayEnd = dayStart + 24 * HOUR;
+  const paused = {
+    status: 'paused',
+    start: iso(dayStart - 30 * MIN),
+    end: iso(nowMs + HOUR),
+    pausedAt: iso(nowMs - 5 * MIN),
+    breaks: [{ start: iso(dayStart - 10 * MIN), end: iso(dayStart + 10 * MIN) }]
+  };
+  const activity = app.taskActivityForDay(paused, dayStart, dayEnd);
+  closeTo(activity.breakDuration, 15 * MIN, 3000, 'clips the prior-day break to today and includes the ongoing pause');
+  closeTo(activity.workedDuration, nowMs - dayStart - 15 * MIN, 3000, 'work time is elapsed time less actual breaks');
+
+  const yesterdayOnly = { status: 'completed', start: iso(dayStart - 2 * HOUR), end: iso(dayStart - HOUR), actualEnd: iso(dayStart - HOUR) };
+  assert.equal(app.taskActivityForDay(yesterdayOnly, dayStart, dayEnd), null, 'yesterday-only activity is excluded from today');
+});
+
+scenario('Activity Breakdown: task work and break percentages match the specified example', () => {
+  const today = new Date();
+  const at = (hour, minute = 0) => new Date(today.getFullYear(), today.getMonth(), today.getDate(), hour, minute).getTime();
+  const isoAtTime = (hour, minute = 0) => iso(at(hour, minute));
+  const dayStart = at(8);
+  const dayEnd = at(8) + 24 * HOUR;
+  const currentAt3PM = at(15);
+  const currentAt630PM = at(18, 30);
+  const currentAt9PM = at(21);
+  const homeworkBreaks = [
+    { start: isoAtTime(9, 30), end: isoAtTime(10) },
+    { start: isoAtTime(10, 30), end: isoAtTime(11) }
+  ];
+  const homework = {
+    status: 'completed',
+    start: isoAtTime(9),
+    end: isoAtTime(12),
+    actualEnd: isoAtTime(12),
+    breaks: homeworkBreaks,
+    actualBreaks: homeworkBreaks
+  };
+  const paintingBreak = { start: isoAtTime(19), end: isoAtTime(19, 15) };
+  const painting = {
+    status: 'completed',
+    start: isoAtTime(18),
+    end: isoAtTime(19, 15),
+    actualEnd: isoAtTime(19, 15),
+    breaks: [paintingBreak],
+    actualBreaks: [paintingBreak]
+  };
+  const homeworkActivity = app.taskActivityForDay(homework, dayStart, dayEnd, currentAt9PM);
+  const paintingActivity = app.taskActivityForDay(painting, dayStart, dayEnd, currentAt9PM);
+  const total = homeworkActivity.workedDuration + paintingActivity.workedDuration +
+    homeworkActivity.breakDuration + paintingActivity.breakDuration;
+
+  assert.equal(homeworkActivity.workedDuration, 2 * HOUR);
+  assert.equal(paintingActivity.workedDuration, HOUR);
+  assert.equal(homeworkActivity.breakDuration + paintingActivity.breakDuration, 75 * MIN);
+  assert.equal(total, 255 * MIN, 'total tracked time is 4 hours 15 minutes');
+  assert.equal((homeworkActivity.workedDuration / total * 100).toFixed(1), '47.1');
+  assert.equal((paintingActivity.workedDuration / total * 100).toFixed(1), '23.5');
+  assert.equal(((homeworkActivity.breakDuration + paintingActivity.breakDuration) / total * 100).toFixed(1), '29.4');
+
+  const inProgressPainting = { ...painting, status: 'active', actualEnd: null, actualBreaks: [] };
+  const paintingAt630PM = app.taskActivityForDay(inProgressPainting, dayStart, dayEnd, currentAt630PM);
+  assert.equal(paintingAt630PM.workedDuration, 30 * MIN, 'an unfinished active task counts from its start through now');
+  assert.equal(paintingAt630PM.breakDuration, 0, 'a future scheduled break is not counted before it begins');
+  const totalAt630PM = homeworkActivity.workedDuration + homeworkActivity.breakDuration + paintingAt630PM.workedDuration;
+  assert.equal(totalAt630PM, 210 * MIN, 'active task time is included in total tracked time');
+  assert.equal((homeworkActivity.workedDuration / totalAt630PM * 100).toFixed(1), '57.1');
+  assert.equal((homeworkActivity.breakDuration / totalAt630PM * 100).toFixed(1), '28.6');
+  assert.equal((paintingAt630PM.workedDuration / totalAt630PM * 100).toFixed(1), '14.3');
+
+  const afternoonHomework = app.taskActivityForDay(homework, dayStart, dayEnd, currentAt3PM);
+  const afternoonPainting = app.taskActivityForDay({ ...painting, status: 'scheduled' }, dayStart, dayEnd, currentAt3PM);
+  assert.equal(afternoonPainting, null, 'a task scheduled for 6 PM contributes nothing at 3 PM');
+  const afternoonTotal = afternoonHomework.workedDuration + afternoonHomework.breakDuration;
+  assert.equal(afternoonHomework.workedDuration, 2 * HOUR);
+  assert.equal(afternoonHomework.breakDuration, HOUR);
+  assert.equal(afternoonTotal, 3 * HOUR, 'whitespace and future tasks are excluded from total tracked time');
+  assert.equal((afternoonHomework.workedDuration / afternoonTotal * 100).toFixed(1), '66.7');
+  assert.equal((afternoonHomework.breakDuration / afternoonTotal * 100).toFixed(1), '33.3');
+
+  const scheduledOnly = { ...homework, actualBreaks: [] };
+  const scheduledOnlyActivity = app.taskActivityForDay(scheduledOnly, dayStart, dayEnd);
+  assert.equal(scheduledOnlyActivity.workedDuration, 3 * HOUR, 'an unstarted scheduled break remains work time');
+  assert.equal(scheduledOnlyActivity.breakDuration, 0, 'an unstarted scheduled break is not counted');
+
+  const legacyTask = { ...homework, actualBreaks: undefined, breaks: [...homeworkBreaks, ...homeworkBreaks] };
+  const legacyActivity = app.taskActivityForDay(legacyTask, dayStart, dayEnd);
+  assert.equal(legacyActivity.workedDuration, 2 * HOUR, 'overlapping legacy schedule and actual break records count once');
+  assert.equal(legacyActivity.breakDuration, HOUR);
+});
+
+scenario('syncExtendedTasks: extended task pushes later tasks and leaves delayed ones alone', () => {
   const nowMs = Date.now();
   const extended = { id: 'e', status: 'extended', start: iso(startOfToday() + HOUR), end: iso(nowMs - 10 * MIN), breaks: [] };
   const later = { id: 'l', status: 'scheduled', start: iso(nowMs + 30 * MIN), end: iso(nowMs + 40 * MIN), breaks: [] };
   const backlog = { id: 'b', status: 'scheduled', delayed: true, start: iso(nowMs + 30 * MIN), end: iso(nowMs + 35 * MIN), breaks: [] };
-  const stale = { id: 's', status: 'extended', start: iso(startOfToday() - 12 * HOUR), end: iso(startOfToday() - HOUR), breaks: [] };
   const laterStart = later.start;
   const backlogStart = backlog.start;
-  const state = { tasks: [extended, later, backlog, stale] };
+  const state = { tasks: [extended, later, backlog] };
 
   const changed = app.syncExtendedTasks(state);
   assert.equal(changed, true);
   closeTo(new Date(later.start).getTime(), nowMs + 40 * MIN, 3000, 'later task pushed by the extension');
   assert.equal(later.originalStart, laterStart, 'original schedule preserved');
   assert.equal(state.tasks.find(t => t.id === 'b').start, backlogStart, 'delayed backlog keeps its own sliding slot, untouched by push-back');
-  const staleTask = state.tasks.find(t => t.id === 's');
-  assert.equal(staleTask.status, 'completed', 'an extension cannot grow past the end of its day');
-  assert.ok(staleTask.completedAt);
 });
 
-scenario('taskDisplayEnd: active shows scheduled end, paused shows now, extended capped at its day end', () => {
+scenario('syncExtendedTasks: active extension continues past midnight', () => {
+  const nowMs = Date.now();
+  const yesterday = startOfToday() - 24 * HOUR;
+  const extended = { id: 'overnight', status: 'extended', start: iso(yesterday + HOUR), end: iso(yesterday + 23 * HOUR), breaks: [] };
+  const state = { tasks: [extended] };
+
+  assert.equal(app.syncExtendedTasks(state), false);
+  assert.equal(extended.status, 'extended', 'midnight does not complete an unfinished extension');
+  closeTo(app.taskDisplayEnd(extended), nowMs, 3000, 'extended task remains visible through the current time');
+});
+
+scenario('taskDisplayEnd: paused task keeps its scheduled end and break overlay stops at now', () => {
   const nowMs = Date.now();
   const active = { status: 'active', start: iso(nowMs - HOUR), end: iso(nowMs + HOUR) };
   assert.equal(app.taskDisplayEnd(active), nowMs + HOUR);
-  const paused = { status: 'paused', start: iso(nowMs - HOUR), end: iso(nowMs + HOUR) };
-  closeTo(app.taskDisplayEnd(paused), nowMs, 3000, 'paused display end is current time');
+  const paused = { status: 'paused', start: iso(nowMs - HOUR), end: iso(nowMs + HOUR), pausedAt: iso(nowMs - MIN), breaks: [] };
+  assert.equal(app.taskDisplayEnd(paused), nowMs + HOUR, 'paused task retains its scheduled box height');
+  const ongoingBreak = app.taskBreaks(paused, app.taskDisplayEnd(paused))[0];
+  assert.equal(ongoingBreak.start, nowMs - MIN);
+  closeTo(ongoingBreak.end, nowMs, 3000, 'dashed break overlay ends at the current time');
+  assert.ok(ongoingBreak.end < app.taskDisplayEnd(paused), 'future scheduled time is not shown as break time');
   const extended = { status: 'extended', start: iso(nowMs - HOUR), end: iso(nowMs - 10 * MIN) };
-  const dayEnd = new Date(nowMs - HOUR); dayEnd.setHours(23, 59, 59, 999);
-  closeTo(app.taskDisplayEnd(extended), Math.min(nowMs, dayEnd.getTime()), 3000, 'extended capped at day end');
+  closeTo(app.taskDisplayEnd(extended), nowMs, 3000, 'extended display end is current time');
 });
 
 scenario('parseTimeOnDate and formatters behave as the task editor expects', () => {
@@ -113,6 +229,43 @@ scenario('parseTimeOnDate and formatters behave as the task editor expects', () 
   assert.equal(app.formatElapsedDuration(90 * MIN), '1h 30m');
   assert.equal(app.formatElapsedDuration(45 * MIN), '45m');
   assert.equal(app.formatElapsedDuration(2 * HOUR), '2h');
+});
+
+scenario('calendarAxisLabel: added hours wrap at midnight without a day marker', () => {
+  assert.equal(app.calendarAxisLabel(1440, 1440), '11:59 PM');
+  assert.equal(app.calendarAxisLabel(1440, 1500), '12:00 AM');
+  assert.equal(app.calendarAxisLabel(1500, 1500), '12:59 AM');
+  assert.equal(app.calendarAxisLabel(1500, 1560), '1:00 AM');
+  assert.equal(app.calendarAxisLabel(1560, 1560), '1:59 AM');
+});
+
+scenario('calendarDateAtScroll: header date advances when the top of the timeline passes midnight', () => {
+  const dayStart = new Date(2026, 11, 26, 0, 0, 0, 0);
+  const minutesUntilMidnight = 1440 - 8 * 60;
+  const beforeMidnight = app.calendarDateAtScroll(dayStart, 8 * 60, (minutesUntilMidnight - 1) * 2);
+  const afterMidnight = app.calendarDateAtScroll(dayStart, 8 * 60, minutesUntilMidnight * 2);
+  assert.equal(beforeMidnight.getDate(), 26);
+  assert.equal(afterMidnight.getDate(), 27);
+});
+
+scenario('removeCalendarHour: removes one hour without shortening the original day', () => {
+  assert.equal(app.removeCalendarHour(1560, 480), 1500);
+  assert.equal(app.removeCalendarHour(1500, 480), 1440);
+  assert.equal(app.removeCalendarHour(1440, 480), 1380);
+  assert.equal(app.removeCalendarHour(540, 480), 540, 'the window never shrinks below one hour');
+});
+
+scenario('previous-day cleanup keeps unfinished active tasks but drops stale and completed tasks', () => {
+  const today = new Date(2026, 11, 26, 12, 0);
+  const yesterday = new Date(2026, 11, 25, 12, 0);
+  const tomorrow = new Date(2026, 11, 27, 1, 0);
+  const task = (status, end, extra = {}) => ({ status, start: yesterday.toISOString(), end: end.toISOString(), ...extra });
+
+  assert.equal(app.shouldRemovePreviousDayTask(task('active', yesterday), today), false);
+  assert.equal(app.shouldRemovePreviousDayTask(task('paused', yesterday), today), false);
+  assert.equal(app.shouldRemovePreviousDayTask(task('scheduled', tomorrow), today), false, 'scheduled task spanning midnight remains');
+  assert.equal(app.shouldRemovePreviousDayTask(task('scheduled', yesterday), today), true);
+  assert.equal(app.shouldRemovePreviousDayTask(task('completed', yesterday), today), true);
 });
 
 scenario('manifest: MV3, notification-capable, and touches no websites', () => {
