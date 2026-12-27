@@ -99,6 +99,36 @@ scenario('Time tools: stopwatch state and RESET_COUNTDOWN never create alerts', 
   assert.equal(env.notificationsAll().size, 0, 'stopwatch/reset state produced no system notification');
 });
 
+scenario('Time override: background task timing follows the selected clock and suspends real-time alarms', async () => {
+  const t0 = baseTime();
+  const simulatedNow = t0 + 2 * HOUR;
+  const task = makeTask({
+    status: 'active',
+    start: isoAt(t0 - HOUR),
+    end: isoAt(t0 + HOUR)
+  });
+  const env = createEnv(t0);
+  env.seed({
+    tasks: [task],
+    settings: { timeOverride: { enabled: true, startMinutes: 8 * 60, endMinutes: 22 * 60, selectedMinutes: new Date(simulatedNow).getHours() * 60 } },
+    countdown: { endsAt: null, dismissed: false }
+  });
+
+  await env.onStartup();
+
+  assert.equal(env.task(task.id).status, 'extended', 'the simulated time has passed the task end');
+  assert.ok(env.notification(taskNotifId(task.id, 'end')), 'the finish notification follows the overridden clock');
+  assert.equal(env.alarmByName(`task-end-${task.id}`), undefined, 'real-time alarms are not scheduled in fixed-clock mode');
+  assert.equal(env.alarmByName('midnight-task-cleanup'), undefined, 'real midnight cleanup is suspended in fixed-clock mode');
+
+  const pausedAt = new Date(simulatedNow).toISOString();
+  await env.send({ type: 'TASK_ACTION', taskId: task.id, action: 'pause' });
+  assert.equal(env.task(task.id).pausedAt, pausedAt, 'task actions record the selected simulated timestamp');
+
+  await env.save({ settings: { timeOverride: { enabled: false, startMinutes: 8 * 60, endMinutes: 22 * 60, selectedMinutes: 15 * 60 } } });
+  assert.ok(env.alarmByName(`task-end-${task.id}`), 'disabling override restores real-time alarm scheduling');
+});
+
 scenario('Time tools: countdown that hit zero while the browser was closed is delivered once on startup', async () => {
   const t0 = baseTime();
   const env = createEnv(t0);

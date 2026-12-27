@@ -34,17 +34,33 @@ const LEGACY_COLORS = new Map([
   ['#8b5cf6', 'Purple']
 ]);
 const CALENDAR_PIXELS_PER_MINUTE = 2;
-function localDayKey(date = new Date()) { return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`; }
-function defaultCalendarStart(tasks = []) { const current = new Date(); const currentMinutes = current.getHours() * 60 + current.getMinutes(); const starts = [Math.floor(currentMinutes / 30) * 30]; tasks.filter(task => isValidDate(task.start) && sameLocalDay(new Date(task.start), current)).forEach(task => { const start = new Date(task.start); starts.push(Math.floor((start.getHours() * 60 + start.getMinutes()) / 30) * 30); }); return Math.min(...starts, 8 * 60); }
+let state;
+const defaultTimeOverride = (current = Date.now()) => {
+  const date = new Date(current);
+  const selectedMinutes = Math.max(480, Math.min(1320, date.getHours() * 60 + date.getMinutes()));
+  return { enabled: false, startMinutes: 480, endMinutes: 1320, selectedMinutes };
+};
+function effectiveNow(settings, actualNow = Date.now()) {
+  const override = settings?.timeOverride;
+  if (!override?.enabled || !Number.isInteger(override.startMinutes) || !Number.isInteger(override.endMinutes) ||
+      override.startMinutes < 0 || override.endMinutes >= 1440 || override.startMinutes >= override.endMinutes ||
+      !Number.isInteger(override.selectedMinutes) || override.selectedMinutes < override.startMinutes ||
+      override.selectedMinutes > override.endMinutes) return actualNow;
+  const date = new Date(actualNow);
+  date.setHours(0, override.selectedMinutes, 0, 0);
+  return date.getTime();
+}
+function currentDate() { return new Date(state ? effectiveNow(state.settings) : Date.now()); }
+function localDayKey(date = currentDate()) { return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`; }
+function defaultCalendarStart(tasks = []) { const current = currentDate(); const currentMinutes = current.getHours() * 60 + current.getMinutes(); const starts = [Math.floor(currentMinutes / 30) * 30]; tasks.filter(task => isValidDate(task.start) && sameLocalDay(new Date(task.start), current)).forEach(task => { const start = new Date(task.start); starts.push(Math.floor((start.getHours() * 60 + start.getMinutes()) / 30) * 30); }); return Math.min(...starts, 8 * 60); }
 const DEFAULT_STATE = {
   notes: [{ id: crypto.randomUUID(), title: 'Welcome note', blocks: [{ id: crypto.randomUUID(), title: 'Ideas', html: '<p>Start writing here.</p>', collapsed: false, width: 100, height: 180, fontFamily: 'Arial, sans-serif', customColors: [] }] }],
   tasks: [], stopwatch: { startedAt: null, elapsed: 0, laps: [] },
   countdown: { endsAt: null, remaining: 0, alarmActive: false, occurrence: null, dismissed: false },
-  settings: { textColor: '#d7e3f4', highlightColor: '#123b66', silentNotifications: false, theme: 'dark' },
+  settings: { textColor: '#d7e3f4', highlightColor: '#123b66', silentNotifications: false, theme: 'dark', timeOverride: defaultTimeOverride() },
   calendar: { visibleStart: defaultCalendarStart(), visibleEnd: 1440, visibleStartUserSet: false }
 };
 
-let state;
 let activeNoteId;
 let activeEditor;
 let stopwatchInterval;
@@ -69,7 +85,7 @@ let selectedEditorImage = null;
 let resizingEditorImage = false;
 let resizeData = null;
 const $ = selector => document.querySelector(selector);
-const now = () => Date.now();
+const now = () => effectiveNow(state?.settings);
 const clone = value => JSON.parse(JSON.stringify(value));
 
 async function loadState() {
@@ -97,7 +113,11 @@ async function loadState() {
     tasks: Array.isArray(stored.tasks) ? stored.tasks : [],
     stopwatch: stored.stopwatch || clone(DEFAULT_STATE.stopwatch),
     countdown: stored.countdown || clone(DEFAULT_STATE.countdown),
-    settings: { ...clone(DEFAULT_STATE.settings), ...(stored.settings || {}) },
+    settings: {
+      ...clone(DEFAULT_STATE.settings),
+      ...(stored.settings || {}),
+      timeOverride: { ...defaultTimeOverride(), ...(stored.settings?.timeOverride || {}) }
+    },
     calendar: { ...clone(DEFAULT_STATE.calendar), ...(stored.calendar || {}) }
   };
 
@@ -107,6 +127,7 @@ async function loadState() {
 
   applyTheme(state.settings.theme, false);
   applyBackgroundImage(state.settings.backgroundImageUrl);
+  syncTimeOverrideControls();
 
   const storedCalendar = stored.calendar || {};
   const hasPersistedCalendarDay = Object.prototype.hasOwnProperty.call(storedCalendar, 'visibleStartDay');
@@ -565,8 +586,8 @@ function applyTypingShortcut(editor) {
   if (match[1] === '# ') document.execCommand('formatBlock', false, 'h1'); else document.execCommand(match[1][0] === '1' ? 'insertOrderedList' : 'insertUnorderedList');
 }
 
-function dayBounds() { const start = new Date(); start.setHours(0, 0, 0, 0); return { start, end: new Date(start.getTime() + 86400000) }; }
-function shouldRemovePreviousDayTask(task, today = new Date()) {
+function dayBounds() { const start = currentDate(); start.setHours(0, 0, 0, 0); return { start, end: new Date(start.getTime() + 86400000) }; }
+function shouldRemovePreviousDayTask(task, today = currentDate()) {
   const start = new Date(task.start);
   if (!isValidDate(start)) return false;
   const todayStart = new Date(today);
@@ -814,6 +835,49 @@ function renderTaskColorChart() {
   }
   chart.appendChild(legend);
 }
+function timeInputMinutes(value) {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
+function timeInputValue(minutes) {
+  const hour = Math.floor(minutes / 60);
+  return `${String(hour).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+}
+function syncTimeOverrideControls() {
+  const slider = $('#time-override-slider');
+  if (!slider) return;
+  const settings = state?.settings || DEFAULT_STATE.settings;
+  const override = { ...defaultTimeOverride(), ...(settings.timeOverride || {}) };
+  slider.min = String(override.startMinutes);
+  slider.max = String(override.endMinutes);
+  slider.value = String(override.selectedMinutes);
+  $('#time-override-start').value = timeInputValue(override.startMinutes);
+  $('#time-override-end').value = timeInputValue(override.endMinutes);
+  $('#time-override-enabled').checked = override.enabled === true;
+  $('#time-override-current').textContent = formatMinutes(override.selectedMinutes);
+}
+function refreshForTimeOverride() {
+  renderTasks();
+  updateStopwatch();
+  updateCountdown();
+  if (taskBeingEdited) updateTaskEditorSummary(new Date(taskBeingEdited.start));
+}
+function updateTimeOverrideBounds() {
+  const start = timeInputMinutes($('#time-override-start').value);
+  const end = timeInputMinutes($('#time-override-end').value);
+  if (start === null || end === null || start >= end) {
+    setStatus('End time must be later than the start time.');
+    syncTimeOverrideControls();
+    return;
+  }
+  const override = state.settings.timeOverride;
+  override.startMinutes = start;
+  override.endMinutes = end;
+  override.selectedMinutes = Math.max(start, Math.min(end, override.selectedMinutes));
+  syncTimeOverrideControls();
+  refreshForTimeOverride();
+  saveSettings();
+}
 function formatElapsedDuration(value) { const minutes = Math.round(value / 60000); const hours = Math.floor(minutes / 60); const remainder = minutes % 60; if (!hours) return `${remainder}m`; if (!remainder) return `${hours}h`; return `${hours}h ${remainder}m`; }
 function calendarMinuteOffset(minute, visibleStart) { return Math.max(0, minute - visibleStart) * CALENDAR_PIXELS_PER_MINUTE; }
 function calendarAxisLabel(minute, visibleEnd) {
@@ -928,7 +992,7 @@ function setTaskAmPm(type, period) {
     $('#end-am-btn')?.classList.toggle('is-active', period === 'AM');
     $('#end-pm-btn')?.classList.toggle('is-active', period === 'PM');
   }
-  updateTaskEditorSummary(taskBeingEdited ? new Date(taskBeingEdited.start) : new Date());
+  updateTaskEditorSummary(taskBeingEdited ? new Date(taskBeingEdited.start) : currentDate());
 }
 function editTask(task) {
   taskBeingEdited = task;
@@ -1117,7 +1181,7 @@ function setBreakField(input, amPmBtn, date) {
   input.value = `${hour % 12 || 12}:${minute}`;
   amPmBtn.textContent = hour >= 12 ? 'PM' : 'AM';
 }
-function updateTaskEditorSummary(taskDate = new Date()) {
+function updateTaskEditorSummary(taskDate = currentDate()) {
   const form = $('#task-form');
   const start = parseTimeOnDate(taskDate, form.elements.startTime.value, form.elements.startPeriod.value);
   const endInput = form.elements.endTime.value.trim();
@@ -1151,11 +1215,11 @@ function readBreaks(form, taskDate, taskStart, taskEnd) {
   return { intervals: intervals.map(interval => ({ start: new Date(interval.start).toISOString(), end: new Date(interval.end).toISOString() })) };
 }
 function breakWindowEnd(task, scheduledEnd) {
-  if (task.status !== 'completed' && now() > scheduledEnd.getTime()) return new Date();
+  if (task.status !== 'completed' && now() > scheduledEnd.getTime()) return currentDate();
   return scheduledEnd;
 }
 function toggleTaskPause(task) {
-  const timestamp = new Date().toISOString();
+  const timestamp = currentDate().toISOString();
   if (task.status === 'paused') {
     if (task.pausedAt) task.actualBreaks = [...(task.actualBreaks || []), { start: task.pausedAt, end: timestamp }];
     task.pausedAt = null;
@@ -1170,7 +1234,7 @@ function toggleTaskPause(task) {
   editTask(task);
 }
 function finishTask(task) {
-  const endedAt = new Date().toISOString();
+  const endedAt = currentDate().toISOString();
   if (task.status === 'paused' && task.pausedAt) {
     task.actualBreaks = [...(task.actualBreaks || []), { start: task.pausedAt, end: endedAt }];
     task.pausedAt = null;
@@ -1281,6 +1345,20 @@ function startClockLoops() {
 
 function wireEvents() {
   setupTaskColorPicker();
+  const overrideSlider = $('#time-override-slider');
+  overrideSlider?.addEventListener('input', () => {
+    state.settings.timeOverride.selectedMinutes = Number(overrideSlider.value);
+    $('#time-override-current').textContent = formatMinutes(state.settings.timeOverride.selectedMinutes);
+    refreshForTimeOverride();
+  });
+  overrideSlider?.addEventListener('change', () => saveSettings());
+  $('#time-override-start')?.addEventListener('change', updateTimeOverrideBounds);
+  $('#time-override-end')?.addEventListener('change', updateTimeOverrideBounds);
+  $('#time-override-enabled')?.addEventListener('change', () => {
+    state.settings.timeOverride.enabled = $('#time-override-enabled').checked;
+    refreshForTimeOverride();
+    saveSettings();
+  });
   $('#theme-toggle')?.addEventListener('click', () => {
     const nextTheme = state.settings.theme === 'light' ? 'dark' : 'light';
     state.settings.theme = nextTheme;
@@ -1320,7 +1398,7 @@ function wireEvents() {
     syncTaskColorPicker();
     form.hidden = false;
     $('#task-meta').textContent = '';
-    const start = new Date();
+    const start = currentDate();
     setTimeFields(form, 'start', start);
     form.elements.endTime.value = '';
     const currentPeriod = start.getHours() >= 12 ? 'PM' : 'AM';
@@ -1363,19 +1441,19 @@ function wireEvents() {
 
   ['startTime', 'endTime', 'startPeriod', 'endPeriod'].forEach(name => {
     const formControl = document.querySelector(`#task-form [name="${name}"]`);
-    formControl?.addEventListener('input', () => updateTaskEditorSummary(taskBeingEdited ? new Date(taskBeingEdited.start) : new Date()));
-    formControl?.addEventListener('change', () => updateTaskEditorSummary(taskBeingEdited ? new Date(taskBeingEdited.start) : new Date()));
+    formControl?.addEventListener('input', () => updateTaskEditorSummary(taskBeingEdited ? new Date(taskBeingEdited.start) : currentDate()));
+    formControl?.addEventListener('change', () => updateTaskEditorSummary(taskBeingEdited ? new Date(taskBeingEdited.start) : currentDate()));
   });
 
   $('#task-form').addEventListener('submit', event => {
     event.preventDefault();
     const form = event.currentTarget;
-    const taskDate = taskBeingEdited ? new Date(taskBeingEdited.start) : new Date();
+    const taskDate = taskBeingEdited ? new Date(taskBeingEdited.start) : currentDate();
     const enteredStart = parseTimeOnDate(taskDate, form.elements.startTime.value, form.elements.startPeriod.value);
     const endInput = form.elements.endTime.value.trim();
     if (!endInput) return setStatus('Enter an end time.');
     const end = parseTimeOnDate(taskDate, endInput, form.elements.endPeriod.value);
-    const current = new Date();
+    const current = currentDate();
     const startsNow = !taskBeingEdited && enteredStart && enteredStart.getHours() === current.getHours() && enteredStart.getMinutes() === current.getMinutes();
     const start = startsNow ? current : enteredStart;
 
@@ -1627,9 +1705,15 @@ function handleStorageChanges(changes) {
     const newJson = JSON.stringify(newSettings);
     if (newJson !== lastSavedJson.settings) {
       lastSavedJson.settings = newJson;
-      state.settings = { ...clone(DEFAULT_STATE.settings), ...newSettings };
+      state.settings = {
+        ...clone(DEFAULT_STATE.settings),
+        ...newSettings,
+        timeOverride: { ...defaultTimeOverride(), ...(newSettings.timeOverride || {}) }
+      };
       applyTheme(state.settings.theme);
       applyBackgroundImage(state.settings.backgroundImageUrl);
+      syncTimeOverrideControls();
+      refreshForTimeOverride();
     }
   }
 
@@ -1713,5 +1797,5 @@ if (typeof document !== 'undefined') {
   });
 } else if (typeof module !== 'undefined' && module.exports) {
   // Node test entry point: expose the pure scheduling helpers without starting the UI.
-  module.exports = { delayedAnchors, syncExtendedTasks, taskElapsedWindow, taskCreationStatus, taskActivityForDay, taskBreaks, taskDisplayEnd, parseTimeOnDate, formatDuration, formatElapsedDuration, calendarAxisLabel, calendarDateAtScroll, removeCalendarHour, shouldRemovePreviousDayTask };
+  module.exports = { delayedAnchors, syncExtendedTasks, taskElapsedWindow, taskCreationStatus, effectiveNow, taskActivityForDay, taskBreaks, taskDisplayEnd, parseTimeOnDate, formatDuration, formatElapsedDuration, calendarAxisLabel, calendarDateAtScroll, removeCalendarHour, shouldRemovePreviousDayTask };
 }

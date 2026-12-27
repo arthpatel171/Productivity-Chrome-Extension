@@ -28,6 +28,17 @@
       </div>
     </header>
 
+    <section id="time-override-control" class="time-override-control" aria-label="Manual time override">
+      <label class="time-override-slider-label" for="time-override-slider">Manual time</label>
+      <input id="time-override-slider" class="time-override-slider" type="range" min="480" max="1320" step="1" value="480" aria-label="Select simulated time">
+      <div class="time-override-controls">
+        <label class="time-override-bound">Start <input id="time-override-start" type="time" value="08:00"></label>
+        <output id="time-override-current" class="time-override-current" for="time-override-slider">8:00 AM</output>
+        <label class="time-override-bound">End <input id="time-override-end" type="time" value="22:00"></label>
+        <label class="time-override-toggle"><input id="time-override-enabled" type="checkbox"> Allow override</label>
+      </div>
+    </section>
+
     <nav class="tabs" aria-label="Workspace sections">
       <span class="tab-indicator" aria-hidden="true"></span>
       <button class="tab is-active" type="button" data-view="calendar-view">Calendar</button>

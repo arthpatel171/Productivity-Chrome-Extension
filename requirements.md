@@ -451,6 +451,16 @@ Intervals that meet at the same timestamp do not overlap.
 
 ### 7.5 Task color pie chart
 
+- The workspace has a full-width manual-time slider above its navigation tabs.
+- Start and end time inputs define the slider range; the selected time is shown
+  with the range controls. The range must be a valid, increasing interval in
+  the current local day.
+- **Allow override** makes the selected fixed time the current time throughout
+  the extension, including the workspace, popup, task actions, countdowns, and
+  background task checks. With override off, the real local clock is used.
+- The fixed selected time does not advance on its own. Moving the slider updates
+  workspace time-dependent displays and background task checks; Chrome real-time
+  alarms and midnight cleanup are suspended while override is on.
 - An **Activity Breakdown** donut chart is placed below the calendar.
 - The chart header displays the displayed activity day's total tracked time and
   a Live Sync indicator.

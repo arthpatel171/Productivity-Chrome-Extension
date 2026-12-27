@@ -82,6 +82,17 @@ scenario('Task creation status: tasks entirely in the past are completed', () =>
   assert.equal(app.taskCreationStatus(current, futureEnd, current, true), 'active', 'a task starting now remains active');
 });
 
+scenario('Time override: selected clock time replaces local time while enabled', () => {
+  const actual = new Date(2026, 11, 27, 13, 11, 42, 500).getTime();
+  const expected = new Date(actual);
+  expected.setHours(8, 30, 0, 0);
+  const settings = { timeOverride: { enabled: true, startMinutes: 8 * 60, endMinutes: 22 * 60, selectedMinutes: 8 * 60 + 30 } };
+
+  assert.equal(app.effectiveNow(settings, actual), expected.getTime());
+  assert.equal(app.effectiveNow({ timeOverride: { ...settings.timeOverride, enabled: false } }, actual), actual);
+  assert.equal(app.effectiveNow({ timeOverride: { ...settings.timeOverride, selectedMinutes: 1440 } }, actual), actual, 'invalid slider values fall back to local time');
+});
+
 scenario('taskActivityForDay: counts only elapsed work and breaks inside today', () => {
   const nowMs = Date.now();
   const dayStart = startOfToday();
