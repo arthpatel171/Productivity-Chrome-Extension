@@ -6,16 +6,26 @@ When the user opens the extension's browser action popup:
   its start time.
 - The extended-task status includes a **Finish task** button.
 - An active task includes a **Finish task** button.
-- An active or extended task includes a **Pause** control.
-- A paused task includes a **Resume** control and remains unfinished.
+- An active or extended task has a top-right **Take a Break** control.
+- Clicking **Take a Break** immediately pauses work tracking and begins an
+  actual break at the current timestamp, whether or not a scheduled break
+  exists.
+- While a task is paused, the top-right control is **Finish Break**.
+- Clicking **Finish Break** records the actual break end and resumes work
+  tracking at that timestamp. The task remains unfinished.
+- If a scheduled break begins while a manual break is already active, the
+  popup continues to show one active break; it must not create or count a
+  second overlapping break.
 - A scheduled task whose start time was delayed is shown with red text stating
   that its scheduled start time has passed.
 - The delayed-task status includes a **Start** button.
 - **Finish task** completes the extended task.
 - **Finish task** also completes an active task.
-- **Start** starts the delayed task and changes it to active.
-- **Pause** records the exact break start without completing the task.
-- **Resume** records the exact break end and returns the task to active work.
+- **Start** starts the delayed task, begins actual work tracking, and uses the
+  shifted task start/end and break schedule.
+- Finishing a task while a break is active closes both at the same timestamp.
+- The popup does not count whitespace before, between, or after tasks as work
+  or break time.
 
 These browser action popup notices remain available until the corresponding task
 action is taken or the task is finished from the workspace. The extension must
@@ -23,8 +33,9 @@ not use them as a recurring notification.
 
 ## Browser action popup interface
 
-- The popup provides Offline Workspace branding, a pause/resume task control, a
-  **Silent notifications** checkbox, and an **Open workspace** button.
+- The popup provides Offline Workspace branding, a top-right
+  **Take a Break**/**Finish Break** task control, a **Silent notifications**
+  checkbox, and an **Open workspace** button.
 - Checking **Silent notifications** suppresses browser notifications while
   timers, task alarms, and task scheduling continue to operate.
 - The popup shows the countdown status in `HH:MM:SS` format.
@@ -36,5 +47,5 @@ not use them as a recurring notification.
 - Extended task end text uses the same white style as the start time.
 - The popup includes an informational tooltip explaining browser notifications.
 - The silent-notifications setting is persisted.
-- The pause/resume control targets the current active, extended, or paused task
-  and is disabled when no such task exists.
+- The Take a Break/Finish Break control targets the current active, extended,
+  or paused task and is disabled when no such task exists.

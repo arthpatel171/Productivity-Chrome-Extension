@@ -1,8 +1,8 @@
 # Offline Workspace Requirements
 
-This document describes the functionality implemented by **Offline Workspace**
-as of October 31, 2026. It is a current-state specification of the extension,
-not a list of planned features.
+This document defines the required behavior of **Offline Workspace**. The
+task, break, calendar, and Activity Breakdown requirements include intended
+behavior that may differ from the current implementation.
 
 ## 1. Product and platform
 
@@ -170,7 +170,7 @@ Typing shortcuts are supported:
   when the workspace page is closed.
 - When the countdown reaches zero, the service worker marks it as alarm-active
   and processes the corresponding alert according to
-  [`popuprequirements.md`](./popuprequirements.md).
+  [`browsernotificationrequirements.md`](./browsernotificationrequirements.md).
 - Invalid or zero-duration countdowns are rejected with a workspace status
   message.
 
@@ -180,18 +180,13 @@ Typing shortcuts are supported:
 
 Each task stores:
 
-- A unique identifier
-- Title
-- Color
-- Local start timestamp
-- Local scheduled end timestamp
-- Status
-- Optional actual completion timestamp
-- Optional reminder state
-- Optional original timestamps used when later tasks are shifted around an
-  extended task
-- Optional pause state and an ordered list of pause intervals, each with a
-  start and end timestamp
+- A unique identifier, title, and color.
+- Start and end timestamps for its scheduled or actual timeline.
+- A status and optional actual start/completion timestamps.
+- Optional reminder state and original timestamps used when later tasks are
+  shifted around an extended task.
+- Scheduled break times, distinct from actual breaks taken.
+- The current break state, when paused, and recorded actual break intervals.
 
 Task statuses include:
 
@@ -200,6 +195,17 @@ Task statuses include:
 - `paused`
 - `extended`
 - `completed`
+
+Scheduled task times describe the plan. Actual work begins when the user
+starts a task or resumes from a break and ends when the user pauses or finishes
+it. Scheduled duration alone is not evidence that work was performed.
+Ongoing work and ongoing breaks continue through the current time until the
+user changes state.
+
+Different task timeline intervals must not overlap. Actual breaks are intervals
+inside their parent task and separate actual breaks must not overlap. The
+parent task and its own break are an intentional overlay, not a conflict.
+Intervals that meet at the same timestamp do not overlap.
 
 ### 6.2 Creating and editing tasks
 
@@ -231,6 +237,12 @@ Task statuses include:
   created as active and starts immediately.
 - If the entered start time is later than the current local time, the new task
   is created as scheduled.
+- A scheduled task does not accrue work time until the user chooses **Begin**.
+  Beginning records its actual start separately from its planned start.
+- Delaying a task moves its planned start, end, and scheduled break times
+  together while preserving task duration and break offsets. The delayed task
+  remains unstarted, sends no further task notifications, and contributes no
+  work or break time until manually begun.
 - New tasks may have a start time earlier than, equal to, or later than the
   current time.
 - Existing tasks can be opened by clicking their calendar event.
@@ -248,27 +260,39 @@ Task statuses include:
 - Saving an edit updates the task's title, color, start, and end values while
   preserving its existing task identity.
 - Task details allow adding, editing, and removing break intervals.
-- A break interval must have an end after its start, must remain within the
-  task's scheduled start and end, and cannot overlap another break. If an
-  unfinished task has passed its scheduled end, the current time is the
-  allowed upper bound instead.
-- Break intervals are persisted with the task and do not change its scheduled
-  start or end.
+- A scheduled break must have an end after its start, remain within the task's
+  timeline, and not overlap another scheduled break.
+- A scheduled break is a plan and does not count as break time until it is
+  actually begun.
+- Starting a break manually from the browser popup records an actual break at
+  that instant, even if the task had no scheduled break.
+- An actual break remains active until the user ends it, finishes the task, or
+  resumes work. Its actual interval ends at that action's timestamp.
+- If a manually started break is already active when a scheduled break begins,
+  do not start a second break or show a duplicate break-start notification.
+  Count one actual break interval, not overlapping scheduled and actual
+  intervals.
+- Shifting a task shifts its scheduled breaks by the same amount, preserving
+  their offsets from the task start.
 - When a scheduled break start time arrives for an active task, a browser
   notification appears with "It's time to take a break" and Begin / Cancel
   buttons. Begin starts the break as scheduled (pausing the task), while Cancel
   does not start the break and removes that break from the task schedule.
-- When a scheduled break end time arrives, a browser notification appears displaying
-  "Time to resume [Task Name]" with Resume / Snooze buttons provided the task is active.
-  Resume returns the task to active work; Snooze continues the break and triggers the
-  notification again every 5 minutes until the user clicks resume.
+- When a scheduled break end time arrives while an actual break is active, a
+  browser notification appears displaying "Time to resume [Task Name]" with
+  **End** and **Extend** buttons.
+- **End** records the actual break end and resumes work. **Extend** keeps the
+  break active and continues shifting later tasks after whitespace is consumed.
+- If an actual manual break is already active at a scheduled break's start,
+  suppress that break-start notification. At the scheduled break end, notify
+  if the task is still on an actual break, whether that break began manually
+  or through the scheduled break.
 - The title is required.
 - Invalid time text, invalid AM/PM combinations, or missing required values
   produce a status message.
 - The end time must be after the start time.
-- Tasks cannot cross local midnight.
-- Tasks cannot have a duration of one day or longer.
 - Tasks cannot overlap another non-completed task.
+- Actual break intervals associated with one task cannot overlap one another.
 - Task validation errors prevent saving.
 
 ### 6.3 Task colors
@@ -307,6 +331,10 @@ Task statuses include:
 - A paused task can be resumed from the browser popup or task details.
 - Resuming records the pause interval's exact end timestamp. A paused task
   remains unfinished until the user finishes it.
+- Finishing while paused ends both the task and its active break at the same
+  current timestamp.
+- Finishing a task ends its actual work/break history at that timestamp;
+  subsequent whitespace is not counted as task or break time.
 - Clicking **Delete task** asks for confirmation before removing the task.
 - The task delete control uses the same compact red trash button as note
   deletion.
@@ -317,7 +345,8 @@ Task statuses include:
 
 ### 7.1 Calendar view
 
-- The Calendar tab displays the current local day.
+- The Calendar tab opens at the current activity day and can continue into
+  following calendar dates when tasks are extended or shifted.
 - The calendar has a vertical time axis.
 - Grid lines and labels use 30-minute intervals.
 - The calendar scale is 2 pixels per minute, or 60 pixels per 30 minutes.
@@ -330,7 +359,9 @@ Task statuses include:
 
 ### 7.2 Automatic visible start
 
-- The visible end of the calendar is fixed at 11:59 PM.
+- The timeline continues past midnight when an extended task and shifted tasks
+  require after-midnight space. It adds successive after-midnight hours as
+  needed rather than truncating tasks at 11:59 PM.
 - There is no visible-end textbox and no draggable calendar boundary.
 - The automatic visible start is calculated from the current local time rounded
   down to the preceding 30-minute boundary, capped at 8:00 AM.
@@ -349,14 +380,14 @@ Task statuses include:
   calculation during the current extension session. The automatic start is
   calculated in memory when the extension is first opened for the day and is
   not stored as a day-specific value.
-- If the visible start is 11:59 PM, the calendar body is omitted rather than
-  rendering an invalid range.
+- If the visible start is 11:59 PM and the schedule continues, the timeline
+  continues into after-midnight hours instead of omitting the task schedule.
 
 ### 7.3 Task event display
 
-- Tasks are clipped to the configured visible start and 11:59 PM for display.
+- Events are clipped to the visible calendar viewport, not to midnight.
 - Clipping does not modify task data.
-- Tasks outside the current local day are not displayed in that day's calendar.
+- Tasks outside the displayed timeline window are not displayed in that view.
 - Scheduled task events use the task's selected color for their fill and side
   accent.
 - Completed task events use a green side accent.
@@ -364,34 +395,48 @@ Task statuses include:
 - Extended task events replace only the left side accent with a solid red bar.
 - Extended task events do not use a dashed border.
 - Task event labels show the task title and displayed start/end times.
-- Worked portions of a task use the task color as a solid fill.
-- Pause portions use transparent space with diagonal light-grey lines, from
-  the exact pause timestamp through the exact resume timestamp (or through
-  the current time while still paused).
+- Actual work portions use the task color as a solid fill.
+- Actual break portions use the task color with diagonal dashed/hatched
+  treatment, from the exact pause timestamp through the exact resume timestamp
+  (or through the current time while the break remains active).
+- A task with an active break continues to grow on the timeline, but its
+  growing portion remains break-styled until the break ends.
 - Clicking or keyboard-activating a task event opens its task details.
 
 ### 7.4 Extended tasks and later tasks
 
-- At a task's scheduled end, if it has not been finished, the task enters
-  extended status.
-- The red extended styling appears when the task enters extended status.
-- An extended task grows toward the current time while the workspace is
-  rendered.
-- The extended task continues until the user clicks its task event and clicks
-  Finish Task.
-- While an extended task grows, later non-completed tasks are shifted forward
-  by the amount of overtime so they do not overlap the extended task.
-- Later task durations are preserved when their start and end timestamps shift.
-- Original later-task timestamps are retained for the shifting calculation.
-- Extended tasks stop at the end of their local day; an extended task that
-  reaches the end of the day is completed at 11:59:59 PM.
-- The service worker performs the same extension and shifting logic on its
-  periodic task-extension tick.
+- At a started task's scheduled end, if it has not been finished, the user is offered
+  **Finish** or **Extend**.
+- Extending preserves the task's current phase: actual work continues to grow
+  if work is active; actual break time continues to grow if a break is active.
+- Extension first occupies available whitespace after the task. Later tasks
+  are shifted only when extension reaches their effective start time.
+- When a later task is shifted, its duration is preserved. Its start, end, and
+  scheduled breaks move together. Later tasks must remain non-overlapping.
+- As extension continues, it consumes whitespace in timeline order and pushes
+  subsequent tasks forward as needed; whitespace is never counted as work or
+  break time.
+- If an extended task is finished during a break, both the break and task end
+  at that timestamp. If finished during work, only the task ends.
+- There is no midnight cutoff for extension or cascading task shifts. The
+  calendar adds after-midnight hours as needed to fit the resulting schedule.
+- When a shifted task's effective start time has arrived, its start
+  notification is delivered immediately if it has not already been started
+  or delayed.
+- If finishing an extended task makes a later task's effective start equal to
+  or earlier than the current time, notify the user immediately to begin or
+  delay that task. If its effective start is still in the future, notify at
+  that time.
+- Extension and task-shift calculations preserve task durations and must not
+  introduce task/task or actual-break/actual-break overlaps.
+- The service worker performs extension and shifting when its scheduled
+  extension work runs.
 
 ### 7.5 Task color pie chart
 
 - An **Activity Breakdown** donut chart is placed below the calendar.
-- The chart header displays today's total tracked time and a Live Sync indicator.
+- The chart header displays the displayed activity day's total tracked time and
+  a Live Sync indicator.
 - The donut center displays the total tracked duration and the label
   **Total tracked**.
 - Donut slices are separated by dark rounded gaps and grow slightly on hover.
@@ -403,16 +448,28 @@ Task statuses include:
 - When there are no valid task durations, the chart displays a grey pie with
   horizontal white text reading **No day breakdown to display** and a white
   border. Populated donuts do not have an outer border.
-- The chart includes elapsed time from active, paused, extended, completed, and
-  scheduled tasks whose start time has arrived. Future scheduled tasks and
-  explicitly delayed tasks that have not started do not appear.
-- Each task contributes its elapsed task window, ending at its actual completion
-  time or the current time while active, paused, extended, or scheduled after
-  its start time has arrived.
-- Each task's recorded pause minutes are removed from its color contribution.
-- If any task has a pause, the chart adds a **Break** category containing the
-  total pause minutes for the day. Its pie area is transparent with diagonal
-  light-grey lines.
+- The chart represents actual work and actual break time, not planned schedule
+  duration. A scheduled task that has not been started contributes no time.
+- A task contributes actual work from its actual start or most recent resume
+  until its next pause or finish. While work is active, the interval ends at
+  the current time.
+- An actual break contributes to a separate **Breaks** category from its
+  actual start until its actual end, or through the current time while it
+  remains active.
+- A scheduled break contributes no time by itself. It contributes only when
+  it is actually begun.
+- An unstarted delayed task contributes no time, even if its planned start
+  time has passed.
+- Whitespace between tasks and after a task finishes is not counted.
+- The chart clips work and break intervals to the displayed activity-day
+  window. A task crossing midnight contributes only the interval portions
+  inside each respective day window; crossing midnight alone does not reset,
+  finish, or otherwise alter the task.
+- The chart displays an activity day from its defined day start to its defined
+  day end, even when those boundaries are not midnight.
+- A whitespace interval longer than four hours during night-time hours starts
+  a new activity day. The exact night-time clock range must be defined before
+  implementation; the four-hour threshold is strictly greater than four hours.
 - Each color's percentage is its total worked duration divided by the total
   worked and break duration of all included tasks.
 - The Break legend entry displays the total break share using the same
@@ -422,37 +479,79 @@ Task statuses include:
 - The legend uses the standard color names from the task form.
 - A non-standard color is labeled with the associated task name or names.
 - The chart includes a colored legend marker and percentage for each color.
-- The chart's current-day time window begins at the starting time of the first
-  included task and ends at the current time. It represents time that has
-  already occurred, not the full planned duration of future tasks. For
-  example, a task scheduled from 4:00 PM to 9:00 PM contributes only about
-  one minute when the current time is 4:01 PM.
+- Tasks with the same color share a pie slice; their separate task names and
+  work durations remain available as individual legend rows.
+- The chart's day window is independent of task boundaries and whitespace. Its
+  start and end come from activity-day boundaries, not the first task start or
+  current task end.
 - The chart legend displays each task's elapsed worked time in hours and
   minutes. Total break time is also displayed when breaks exist.
 - The legend uses one bordered row per task, showing its color, title,
   percentage, and elapsed duration. Breaks use a diagonal stripe swatch and
   are shown as **Breaks**.
 
-### 7.6 Previous-day cleanup
+### 7.6 Activity-day boundaries and historical data
 
-- Tasks whose start date is before the current local day are automatically
-  deleted rather than merely hidden.
-- A background alarm runs at each local midnight so previous-day tasks are
-  deleted even when the workspace is closed.
-- Cleanup occurs when the workspace state loads.
-- Cleanup also occurs before calendar rendering.
-- The service worker performs the same cleanup before recreating alarms.
-- Removed previous-day tasks are deleted from persisted Chrome storage and no
-  longer appear in the calendar, popup, pie chart, exports, notifications, or
-  background scheduling.
-- Tasks with invalid start dates are not removed by this date cleanup alone.
+- Midnight alone does not end an active task, truncate the timeline, or delete
+  its data.
+- Tasks and actual break intervals crossing midnight remain continuous.
+- The calendar can display successive days' hours as an extended schedule
+  requires.
+- Activity-day chart totals use their day-window intersections, so a
+  cross-midnight task can contribute to more than one day without counting
+  outside either day's window.
+- A nighttime whitespace interval strictly longer than four hours begins a
+  new activity day. The clock range that qualifies as night-time is not defined
+  by this example and requires a product decision.
+- Product input is also required to decide whether that new day starts at the
+  beginning or end of the qualifying whitespace interval.
+- Past task and break timing remains available for recalculating historical
+  activity-day charts after timeline edits.
+
+### 7.7 Worked task, break, and whitespace example
+
+Use the following schedule to verify task shifting, break accounting, and
+chart totals:
+
+- Painting is scheduled from 3:00 PM to 4:00 PM with no scheduled break.
+- Homework is scheduled from 4:15 PM to 5:00 PM with a scheduled break.
+- At 3:45 PM, **Take a Break** begins an actual painting break.
+- If painting is extended at 4:00 PM, its break remains active and its event
+  grows with break styling. The 4:00–4:15 PM whitespace is consumed first;
+  homework retains its 45-minute duration and is shifted only as the
+  extension reaches its effective start. Ending the break changes subsequent
+  painting time to work time.
+- If painting is finished at 4:00 PM while the break is active, painting ends
+  with 45 minutes of work and 15 minutes of break. The 4:00–4:15 PM whitespace
+  adds no pie-chart time. At 4:15 PM, notify the user to begin or delay
+  homework; if schedule changes make homework due at 4:00 PM, notify then.
+- If homework is delayed, its timeline and scheduled break times move
+  together, but it adds no chart time until manually begun. Its first work
+  interval begins at the actual Begin timestamp.
+- If the user manually begins a homework break before its scheduled break
+  starts, count one actual break interval. Suppress the scheduled break-start
+  notification while that actual break is active. At the scheduled break end,
+  offer **End** or **Extend** if the task remains on an actual break.
+- Ending a break adds its actual duration to the Breaks category and resumes
+  work tracking. Extending it continues break time and shifts later tasks only
+  after whitespace is consumed.
+- At the task's finish time, extending grows whichever phase is active. Finish
+  ends the task and any active break. Whitespace after finish does not change
+  the pie total.
+- Editing past task or break timing recalculates the affected activity-day
+  chart totals.
+- The example describes homework's scheduled break as 4:20–4:30 PM, but also
+  describes its first break as 20 minutes after a 4:25 PM delayed start. Those
+  imply different break times if the 20-minute offset is relative to actual
+  start; the schedule for that delayed branch requires clarification.
 
 ## 8. Popup and notification behavior
 
 All popup triggers, popup destinations, popup content, popup controls, and
 popup-specific task status are defined in
-[`popuprequirements.md`](./popuprequirements.md). This document intentionally
-does not repeat those requirements or define an alternative popup behavior.
+[`extensionpopuprequirements.md`](./extensionpopuprequirements.md). This
+document intentionally does not repeat those requirements or define an
+alternative popup behavior.
 
 The browser action popup provides a **Finish task** button for active tasks,
 allowing them to be completed without opening the workspace.
@@ -547,7 +646,9 @@ Import behavior:
 - Completed tasks do not receive future task or break alarms.
 - Disabled extension state prevents task, break, and reminder scheduling.
 - Extended tasks receive a periodic extension tick.
-- Active break snoozes repeat every 5 minutes until the task is resumed.
+- Active breaks remain active until ended or until their task is finished;
+  extending a break continues its duration and shifts later tasks after
+  available whitespace is consumed.
 - Countdown alarms clear or recreate correctly when a countdown starts or resets.
 - Background task actions update shared storage and reschedule affected alarms.
 - Timer, break, and task alerts use browser system notifications and do not require
@@ -560,8 +661,6 @@ The following are not implemented:
 
 - Dragging calendar start or end boundaries.
 - A user-editable calendar end time.
-- Cross-midnight tasks.
-- A cross-midnight divider or after-midnight calendar section.
 - Multiple simultaneous countdowns.
 - A per-website workspace.
 - External synchronization or cloud storage.
@@ -569,12 +668,9 @@ The following are not implemented:
 - A workspace Settings menu.
 - A visible workspace control for entering a background-image URL.
 - Replace-versus-merge import selection.
-- Automatic task deletion based on end date alone; cleanup is based on the
-  task's start date being before the current local day.
-- A task-overlap display mode; task validation rejects overlaps for new and
-  edited tasks.
+- Overlapping task schedules or overlapping actual breaks.
 
-## 14. Definition of done for the current implementation
+## 14. Definition of done for the required behavior
 
 - The extension loads as Offline Workspace in desktop Chrome or Edge.
 - The extension can enable or disable notifications and open the
@@ -591,9 +687,14 @@ The following are not implemented:
 - The calendar displays exact-time task boxes on a scrollable 30-minute grid.
 - Calendar automatic start calculation keeps every current-day task visible.
 - Extended tasks retain their fill color and use a solid red side bar.
-- Later tasks shift forward while an extended task grows.
-- Previous-day tasks are removed from stored state and all extension surfaces.
-- The task-color pie chart reflects current-day task duration by color.
+- Extended tasks continue across midnight when needed; later tasks shift only
+  after available whitespace is consumed, with their durations preserved.
+- Actual work and break intervals are distinct; scheduled tasks and whitespace
+  do not count as activity.
+- The Activity Breakdown clips actual work and break time to activity-day
+  boundaries, including for tasks that cross midnight.
+- A nighttime whitespace interval longer than four hours begins a new activity
+  day; the qualifying night-time range remains to be specified.
 - The stopwatch, laps, and countdown operate and persist through reloads.
 - Dark and Light themes synchronize across the extension.
 - Notes, tasks, settings, and timers can be imported and exported as JSON.
