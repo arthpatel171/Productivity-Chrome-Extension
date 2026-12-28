@@ -1249,6 +1249,7 @@ function appendBreakRow(list, breakInterval, taskDate) {
   startInput.dataset.breakField = 'start';
   const startAmPm = document.createElement('button');
   startAmPm.type = 'button';
+  startAmPm.tabIndex = -1;
   startAmPm.className = 'break-ampm-btn';
   startAmPm.dataset.breakField = 'startPeriod';
   startAmPm.textContent = 'PM';
@@ -1271,6 +1272,7 @@ function appendBreakRow(list, breakInterval, taskDate) {
   endInput.dataset.breakField = 'end';
   const endAmPm = document.createElement('button');
   endAmPm.type = 'button';
+  endAmPm.tabIndex = -1;
   endAmPm.className = 'break-ampm-btn';
   endAmPm.dataset.breakField = 'endPeriod';
   endAmPm.textContent = 'PM';
@@ -1296,6 +1298,12 @@ function appendBreakRow(list, breakInterval, taskDate) {
 
   startInput.addEventListener('input', updateRowDuration);
   endInput.addEventListener('input', updateRowDuration);
+  startInput.addEventListener('blur', () => {
+    if (formatClockInput(startInput)) updateRowDuration();
+  });
+  endInput.addEventListener('blur', () => {
+    if (formatClockInput(endInput)) updateRowDuration();
+  });
 
   inputs.append(startBox, toSpan, endBox, durationBadge);
 
@@ -1530,6 +1538,21 @@ function setTimeFields(form, prefix, date) {
   $(`#${prefix}-pm-btn`)?.classList.toggle('is-active', period === 'PM');
 }
 function parseTimeOnDate(date, timeValue, period) { const match = String(timeValue).trim().match(/^(\d{1,2}):([0-5]\d)$/); if (!match || Number(match[1]) < 1 || Number(match[1]) > 12) return null; const result = new Date(date); result.setHours((Number(match[1]) % 12) + (period === 'PM' ? 12 : 0), Number(match[2]), 0, 0); return isValidDate(result) ? result : null; }
+function normalizeClockInput(value) {
+  const raw = String(value).trim();
+  if (!/^(?:\d{1,4}|\d{1,2}:[0-5]\d)$/.test(raw)) return null;
+  const digits = raw.replace(':', '');
+  const hours = digits.length <= 2 ? Number(digits) : Number(digits.slice(0, digits.length - 2));
+  const minutes = digits.length <= 2 ? 0 : Number(digits.slice(-2));
+  if (hours < 1 || hours > 12 || minutes > 59) return null;
+  return `${hours}:${String(minutes).padStart(2, '0')}`;
+}
+function formatClockInput(input) {
+  const normalized = normalizeClockInput(input.value);
+  if (normalized === null) return false;
+  input.value = normalized;
+  return true;
+}
 function shortestEndPeriod(date, startTime, startPeriod, endTime) {
   const start = parseTimeOnDate(date, startTime, startPeriod);
   if (!start) return null;
@@ -1697,6 +1720,12 @@ function wireEvents() {
     };
     formControl?.addEventListener('input', updateTimeFields);
     formControl?.addEventListener('change', updateTimeFields);
+    if (name === 'startTime' || name === 'endTime') {
+      formControl?.addEventListener('blur', () => {
+        const previousValue = formControl.value;
+        if (formatClockInput(formControl) && formControl.value !== previousValue) updateTimeFields();
+      });
+    }
   });
 
   $('#task-form').addEventListener('submit', event => {
@@ -2064,5 +2093,5 @@ if (typeof document !== 'undefined') {
   });
 } else if (typeof module !== 'undefined' && module.exports) {
   // Node test entry point: expose the pure scheduling helpers without starting the UI.
-  module.exports = { delayedAnchors, syncExtendedTasks, taskElapsedWindow, taskCreationStatus, effectiveNow, taskActivityForDay, mergeTaskDurations, randomStandardColor, previousTaskColor, newTaskColorForTitle, taskBreaks, taskBreakEntries, taskDisplayEnd, taskEditorEnd, taskEditorSavedEnd, splitElapsedBreaks, removeLoggedBreaks, setCompletedTaskEnd, breakAmPmDefaults, parseTimeOnDate, shortestEndPeriod, formatDuration, formatElapsedDuration, calendarAxisLabel, calendarDateAtScroll, removeCalendarHour, shouldRemovePreviousDayTask };
+  module.exports = { delayedAnchors, syncExtendedTasks, taskElapsedWindow, taskCreationStatus, effectiveNow, taskActivityForDay, mergeTaskDurations, randomStandardColor, previousTaskColor, newTaskColorForTitle, taskBreaks, taskBreakEntries, taskDisplayEnd, taskEditorEnd, taskEditorSavedEnd, splitElapsedBreaks, removeLoggedBreaks, setCompletedTaskEnd, breakAmPmDefaults, parseTimeOnDate, normalizeClockInput, shortestEndPeriod, formatDuration, formatElapsedDuration, calendarAxisLabel, calendarDateAtScroll, removeCalendarHour, shouldRemovePreviousDayTask };
 }

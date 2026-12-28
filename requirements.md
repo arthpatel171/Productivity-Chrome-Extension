@@ -268,11 +268,15 @@ Intervals that meet at the same timestamp do not overlap.
   compact break rows, and colored footer actions.
 - The task-details action footer places Delete Task on the left and Cancel,
   pause/resume, finish, and Save Task controls on the right.
+- Tab navigation skips task and break AM/PM toggle buttons; they remain clickable.
 - Editing an existing task uses the task's stored local day and populates its
   stored start and end times.
 - Editing does not expose date fields.
 - While entering a task end time, AM/PM is selected to give the shortest valid
   same-day duration after the start time; the user can change it manually.
+- Task start/end and break time fields accept compact digits such as `546`,
+  `1207`, `135`, and `3`, then format them as `5:46`, `12:07`, `1:35`, and
+  `3:00` when focus leaves the field.
 - Saving an edit updates the task's title, color, start, and end values while
   preserving its existing task identity.
 - Task details allow adding, editing, and removing break intervals.

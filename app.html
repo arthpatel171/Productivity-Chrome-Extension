@@ -119,8 +119,8 @@
                   <div class="custom-input time-picker-box">
                     <input name="startTime" id="startTimeInput" type="text" inputmode="numeric" placeholder="hh:mm" pattern="[0-9]{1,2}:[0-9]{2}" required class="time-value-input">
                     <div class="ampm-toggle-switch">
-                      <button type="button" id="start-am-btn" class="ampm-btn">AM</button>
-                      <button type="button" id="start-pm-btn" class="ampm-btn is-active">PM</button>
+                      <button type="button" id="start-am-btn" class="ampm-btn" tabindex="-1">AM</button>
+                      <button type="button" id="start-pm-btn" class="ampm-btn is-active" tabindex="-1">PM</button>
                     </div>
                     <input type="hidden" name="startPeriod" value="PM">
                   </div>
@@ -132,8 +132,8 @@
                   <div class="custom-input time-picker-box">
                     <input name="endTime" id="endTimeInput" type="text" inputmode="numeric" placeholder="hh:mm" pattern="[0-9]{1,2}:[0-9]{2}" class="time-value-input" required>
                     <div class="ampm-toggle-switch">
-                      <button type="button" id="end-am-btn" class="ampm-btn">AM</button>
-                      <button type="button" id="end-pm-btn" class="ampm-btn is-active">PM</button>
+                      <button type="button" id="end-am-btn" class="ampm-btn" tabindex="-1">AM</button>
+                      <button type="button" id="end-pm-btn" class="ampm-btn is-active" tabindex="-1">PM</button>
                     </div>
                     <input type="hidden" name="endPeriod" value="PM">
                   </div>

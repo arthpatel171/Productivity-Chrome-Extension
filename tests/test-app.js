@@ -113,6 +113,16 @@ scenario('Task editor end time: AM/PM selects the shortest valid same-day durati
   assert.equal(app.shortestEndPeriod(date, '', 'AM', '10:00'), null, 'incomplete start times do not change the period');
 });
 
+scenario('Task time entry: format compact digit input when the field loses focus', () => {
+  assert.equal(app.normalizeClockInput('546'), '5:46');
+  assert.equal(app.normalizeClockInput('1207'), '12:07');
+  assert.equal(app.normalizeClockInput('135'), '1:35');
+  assert.equal(app.normalizeClockInput('3'), '3:00');
+  assert.equal(app.normalizeClockInput('5:46'), '5:46');
+  assert.equal(app.normalizeClockInput('1360'), null, 'invalid minutes are rejected');
+  assert.equal(app.normalizeClockInput('13'), null, 'hours must stay within the 12-hour clock');
+});
+
 scenario('Task editor end time: extended tasks display current time', () => {
   const scheduledEnd = new Date(2026, 11, 26, 10).getTime();
   const current = new Date(2026, 11, 26, 11, 15).getTime();
