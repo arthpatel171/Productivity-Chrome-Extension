@@ -1728,6 +1728,13 @@ function wireEvents() {
     }
   });
 
+  $('#task-form').addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.target?.tagName !== 'INPUT') return;
+    event.preventDefault();
+    event.target.blur();
+    $('#task-form').querySelector('button[type="submit"]')?.click();
+  });
+
   $('#task-form').addEventListener('submit', event => {
     event.preventDefault();
     const form = event.currentTarget;

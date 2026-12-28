@@ -268,6 +268,7 @@ Intervals that meet at the same timestamp do not overlap.
   compact break rows, and colored footer actions.
 - The task-details action footer places Delete Task on the left and Cancel,
   pause/resume, finish, and Save Task controls on the right.
+- Pressing Enter while focused on a task form input activates Save Task.
 - Tab navigation skips task and break AM/PM toggle buttons; they remain clickable.
 - Editing an existing task uses the task's stored local day and populates its
   stored start and end times.
