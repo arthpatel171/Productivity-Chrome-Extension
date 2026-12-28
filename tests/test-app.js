@@ -75,11 +75,121 @@ scenario('Task creation status: tasks entirely in the past are completed', () =>
   const current = new Date(2026, 11, 26, 22, 30);
   const pastStart = new Date(2026, 11, 26, 9);
   const pastEnd = new Date(2026, 11, 26, 10);
+  const inProgressEnd = new Date(2026, 11, 26, 23);
+  const futureStart = new Date(2026, 11, 26, 22, 45);
   const futureEnd = new Date(2026, 11, 26, 23);
 
   assert.equal(app.taskCreationStatus(pastStart, pastEnd, current, false), 'completed');
-  assert.equal(app.taskCreationStatus(pastStart, futureEnd, current, false), 'scheduled', 'a task ending in the future remains scheduled');
+  assert.equal(app.taskCreationStatus(pastStart, inProgressEnd, current, false), 'active', 'a task already started but not yet ended becomes active');
+  assert.equal(app.taskCreationStatus(futureStart, futureEnd, current, false), 'scheduled', 'a task starting in the future remains scheduled');
   assert.equal(app.taskCreationStatus(current, futureEnd, current, true), 'active', 'a task starting now remains active');
+});
+
+scenario('New task colors: choose from presets and reuse colors for matching titles', () => {
+  const expectedColors = ['#B71C1C', '#E53935', '#FF9800', '#FDD835', '#A7F3D0', '#4CAF50', '#00BCD4', '#2196F3', '#1565C0', '#A855F7'];
+  const selectedColors = expectedColors.map((_, index) => app.randomStandardColor(() => (index + 0.1) / expectedColors.length));
+  assert.deepEqual(selectedColors, expectedColors, 'each preset can be chosen by the random selector');
+
+  const previousTasks = [
+    { title: 'Homework', color: '#2196F3' },
+    { title: 'Other task', color: '#E53935' }
+  ];
+  assert.equal(app.newTaskColorForTitle(previousTasks, 'homework', '#A855F7'), '#2196F3');
+  assert.equal(app.newTaskColorForTitle(previousTasks, '  homework  ', '#A855F7'), '#2196F3', 'title matching ignores surrounding whitespace and case');
+  assert.equal(app.newTaskColorForTitle(previousTasks, 'New task', '#A855F7'), '#A855F7');
+  assert.equal(app.newTaskColorForTitle(previousTasks, 'homework', '#A855F7', true), null, 'manual selection takes precedence over title matching');
+  assert.equal(app.newTaskColorForTitle([
+    { id: 'previous', title: 'Homework', color: '#2196F3' },
+    { id: 'editing', title: 'Homework', color: '#E53935' }
+  ], 'Homework', null, false, 'editing'), '#2196F3', 'editing ignores its own current task and uses another matching task');
+});
+
+scenario('Task editor end time: AM/PM selects the shortest valid same-day duration', () => {
+  const date = new Date(2026, 11, 28);
+
+  assert.equal(app.shortestEndPeriod(date, '11:38', 'AM', '12:00'), 'PM');
+  assert.equal(app.shortestEndPeriod(date, '9:00', 'AM', '10:00'), 'AM');
+  assert.equal(app.shortestEndPeriod(date, '9:00', 'PM', '10:00'), 'PM');
+  assert.equal(app.shortestEndPeriod(date, '', 'AM', '10:00'), null, 'incomplete start times do not change the period');
+});
+
+scenario('Task editor end time: extended tasks display current time', () => {
+  const scheduledEnd = new Date(2026, 11, 26, 10).getTime();
+  const current = new Date(2026, 11, 26, 11, 15).getTime();
+
+  assert.equal(app.taskEditorEnd({ status: 'extended', end: iso(scheduledEnd) }, current), current);
+  assert.equal(app.taskEditorEnd({ status: 'active', end: iso(scheduledEnd) }, current), scheduledEnd);
+  assert.equal(app.taskEditorSavedEnd({ status: 'extended', end: iso(scheduledEnd) }, iso(current), false), iso(scheduledEnd));
+  assert.equal(app.taskEditorSavedEnd({ status: 'extended', end: iso(scheduledEnd) }, iso(current), true), iso(current));
+});
+
+scenario('Task edits: elapsed break intervals are recorded as actual breaks', () => {
+  const current = new Date(2026, 11, 26, 22, 30).getTime();
+  const pastBreak = { start: iso(new Date(2026, 11, 26, 9).getTime()), end: iso(new Date(2026, 11, 26, 9, 30).getTime()) };
+  const newlyLoggedBreak = { start: iso(new Date(2026, 11, 26, 10).getTime()), end: iso(new Date(2026, 11, 26, 10, 15).getTime()) };
+  const ongoingBreak = { start: iso(new Date(2026, 11, 26, 22, 15).getTime()), end: iso(new Date(2026, 11, 26, 22, 45).getTime()) };
+  const futureBreak = { start: iso(new Date(2026, 11, 26, 22, 45).getTime()), end: iso(new Date(2026, 11, 26, 23).getTime()) };
+
+  const result = app.splitElapsedBreaks(
+    [pastBreak, newlyLoggedBreak, ongoingBreak, futureBreak],
+    [pastBreak],
+    current
+  );
+
+  assert.deepEqual(result.scheduledBreaks, [ongoingBreak, futureBreak], 'ongoing and future intervals remain scheduled');
+  assert.deepEqual(result.actualBreaks, [pastBreak, newlyLoggedBreak], 'past intervals become actual and duplicate history is not repeated');
+});
+
+scenario('Task break list: displays logged, ongoing, and scheduled intervals once in time order', () => {
+  const date = new Date(2026, 11, 26);
+  const interval = (startHour, startMinute, endHour, endMinute) => ({
+    start: iso(new Date(date.getFullYear(), date.getMonth(), date.getDate(), startHour, startMinute).getTime()),
+    end: iso(new Date(date.getFullYear(), date.getMonth(), date.getDate(), endHour, endMinute).getTime())
+  });
+  const logged = interval(9, 0, 9, 30);
+  const scheduledDuplicate = { ...logged };
+  const ongoingStart = iso(new Date(2026, 11, 26, 12, 0).getTime());
+  const current = new Date(2026, 11, 26, 12, 5).getTime();
+  const scheduledFuture = interval(14, 0, 14, 15);
+  const entries = app.taskBreakEntries({
+    status: 'paused',
+    pausedAt: ongoingStart,
+    breaks: [scheduledDuplicate, scheduledFuture],
+    actualBreaks: [logged]
+  }, current);
+
+  assert.deepEqual(entries.map(entry => entry.kind), ['logged', 'ongoing', 'scheduled']);
+  assert.equal(entries.length, 3, 'a planned interval duplicated in actual history appears once');
+});
+
+scenario('Task break list: deleting logged breaks preserves the remaining break history', () => {
+  const date = new Date(2026, 11, 26);
+  const time = (hour, minute) => iso(new Date(date.getFullYear(), date.getMonth(), date.getDate(), hour, minute).getTime());
+  const first = { start: time(9, 0), end: time(9, 30) };
+  const second = { start: time(10, 0), end: time(10, 15) };
+  const removed = new Set([`${new Date(first.start).getTime()}:${new Date(first.end).getTime()}`]);
+
+  assert.deepEqual(app.removeLoggedBreaks([first, second], removed), [second]);
+});
+
+scenario('Task break defaults: AM/PM follows the task schedule', () => {
+  const date = new Date(2026, 11, 26);
+  const time = (hour, minute = 0) => new Date(date.getFullYear(), date.getMonth(), date.getDate(), hour, minute);
+
+  assert.deepEqual(app.breakAmPmDefaults(time(9), time(10)), { start: 'AM', end: 'AM' });
+  assert.deepEqual(app.breakAmPmDefaults(time(11), time(13)), { start: 'AM', end: 'PM' });
+  assert.deepEqual(app.breakAmPmDefaults(time(17), time(18)), { start: 'PM', end: 'PM' });
+});
+
+scenario('Time override: selected clock time replaces local time while enabled', () => {
+  const actual = new Date(2026, 11, 27, 13, 11, 42, 500).getTime();
+  const expected = new Date(actual);
+  expected.setHours(8, 30, 0, 0);
+  const settings = { timeOverride: { enabled: true, startMinutes: 8 * 60, endMinutes: 22 * 60, selectedMinutes: 8 * 60 + 30 } };
+
+  assert.equal(app.effectiveNow(settings, actual), expected.getTime());
+  assert.equal(app.effectiveNow({ timeOverride: { ...settings.timeOverride, enabled: false } }, actual), actual);
+  assert.equal(app.effectiveNow({ timeOverride: { ...settings.timeOverride, selectedMinutes: 1440 } }, actual), actual, 'invalid slider values fall back to local time');
 });
 
 scenario('taskActivityForDay: counts only elapsed work and breaks inside today', () => {
@@ -165,14 +275,65 @@ scenario('Activity Breakdown: task work and break percentages match the specifie
   assert.equal((afternoonHomework.breakDuration / afternoonTotal * 100).toFixed(1), '33.3');
 
   const scheduledOnly = { ...homework, actualBreaks: [] };
-  const scheduledOnlyActivity = app.taskActivityForDay(scheduledOnly, dayStart, dayEnd);
+  const scheduledOnlyActivity = app.taskActivityForDay(scheduledOnly, dayStart, dayEnd, currentAt9PM);
   assert.equal(scheduledOnlyActivity.workedDuration, 3 * HOUR, 'an unstarted scheduled break remains work time');
   assert.equal(scheduledOnlyActivity.breakDuration, 0, 'an unstarted scheduled break is not counted');
 
   const legacyTask = { ...homework, actualBreaks: undefined, breaks: [...homeworkBreaks, ...homeworkBreaks] };
-  const legacyActivity = app.taskActivityForDay(legacyTask, dayStart, dayEnd);
+  const legacyActivity = app.taskActivityForDay(legacyTask, dayStart, dayEnd, currentAt9PM);
   assert.equal(legacyActivity.workedDuration, 2 * HOUR, 'overlapping legacy schedule and actual break records count once');
   assert.equal(legacyActivity.breakDuration, HOUR);
+});
+
+scenario('Activity Breakdown: legend combines durations for matching task titles', () => {
+  const entries = app.mergeTaskDurations([
+    { title: 'Fix extension', color: '#facc15', duration: 9 * MIN },
+    { title: 'Read Intro', color: '#a855f7', duration: 16 * MIN },
+    { title: 'Read 5.1', color: '#a855f7', duration: 61 * MIN },
+    { title: 'Fix extension', color: '#facc15', duration: 46 * MIN }
+  ]);
+  const fixExtension = entries.find(entry => entry.title === 'Fix extension');
+
+  assert.equal(entries.length, 3, 'same-title tasks are shown as one legend item');
+  assert.deepEqual(entries.map(entry => entry.title), ['Read 5.1', 'Fix extension', 'Read Intro'], 'legend orders tasks by duration, longest first');
+  assert.equal(fixExtension.duration, 55 * MIN);
+  assert.equal(app.formatElapsedDuration(fixExtension.duration), '55m');
+});
+
+scenario('Completing a task trims breaks at its end and treats later time as whitespace', () => {
+  const date = new Date(2026, 11, 28);
+  const at = (hour, minute = 0) => new Date(date.getFullYear(), date.getMonth(), date.getDate(), hour, minute).getTime();
+  const breakInterval = (startHour, startMinute, endHour, endMinute) => ({
+    start: iso(at(startHour, startMinute)),
+    end: iso(at(endHour, endMinute))
+  });
+  const task = {
+    status: 'completed',
+    start: iso(at(9)),
+    end: iso(at(10, 50)),
+    actualEnd: iso(at(10, 50)),
+    breaks: [breakInterval(10, 45, 10, 50)],
+    actualBreaks: [
+      breakInterval(9, 30, 9, 40),
+      breakInterval(10, 25, 10, 35),
+      breakInterval(10, 45, 10, 50)
+    ]
+  };
+  const completedEnd = at(10, 30);
+
+  app.setCompletedTaskEnd(task, completedEnd);
+
+  assert.equal(task.end, iso(completedEnd));
+  assert.equal(task.actualEnd, iso(completedEnd), 'editing a completed task updates the chart end');
+  assert.deepEqual(task.breaks, [], 'scheduled breaks at or after completion are removed');
+  assert.deepEqual(task.actualBreaks, [
+    breakInterval(9, 30, 9, 40),
+    breakInterval(10, 25, 10, 30)
+  ], 'post-end breaks are removed and an overlapping break is clipped');
+  assert.deepEqual(app.taskActivityForDay(task, at(8), at(24), at(11)), {
+    workedDuration: 75 * MIN,
+    breakDuration: 15 * MIN
+  });
 });
 
 scenario('syncExtendedTasks: extended task pushes later tasks and leaves delayed ones alone', () => {

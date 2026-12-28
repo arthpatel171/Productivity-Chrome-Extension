@@ -34,17 +34,53 @@ const LEGACY_COLORS = new Map([
   ['#8b5cf6', 'Purple']
 ]);
 const CALENDAR_PIXELS_PER_MINUTE = 2;
-function localDayKey(date = new Date()) { return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`; }
-function defaultCalendarStart(tasks = []) { const current = new Date(); const currentMinutes = current.getHours() * 60 + current.getMinutes(); const starts = [Math.floor(currentMinutes / 30) * 30]; tasks.filter(task => isValidDate(task.start) && sameLocalDay(new Date(task.start), current)).forEach(task => { const start = new Date(task.start); starts.push(Math.floor((start.getHours() * 60 + start.getMinutes()) / 30) * 30); }); return Math.min(...starts, 8 * 60); }
+let state;
+const defaultTimeOverride = (current = Date.now()) => {
+  const date = new Date(current);
+  const selectedMinutes = Math.max(480, Math.min(1320, date.getHours() * 60 + date.getMinutes()));
+  return { enabled: false, startMinutes: 480, endMinutes: 1320, selectedMinutes };
+};
+function effectiveNow(settings, actualNow = Date.now()) {
+  const override = settings?.timeOverride;
+  if (!override?.enabled || !Number.isInteger(override.startMinutes) || !Number.isInteger(override.endMinutes) ||
+      override.startMinutes < 0 || override.endMinutes >= 1440 || override.startMinutes >= override.endMinutes ||
+      !Number.isInteger(override.selectedMinutes) || override.selectedMinutes < override.startMinutes ||
+      override.selectedMinutes > override.endMinutes) return actualNow;
+  const date = new Date(actualNow);
+  date.setHours(0, override.selectedMinutes, 0, 0);
+  return date.getTime();
+}
+function randomStandardColor(random = Math.random) {
+  const index = Math.min(STANDARD_COLORS.length - 1, Math.floor(random() * STANDARD_COLORS.length));
+  return STANDARD_COLORS[index][1];
+}
+function previousTaskColor(tasks, title, excludeTaskId = null) {
+  const normalizedTitle = title.trim().toLowerCase();
+  if (!normalizedTitle) return null;
+  for (let index = tasks.length - 1; index >= 0; index--) {
+    const task = tasks[index];
+    if (task.id === excludeTaskId) continue;
+    if ((task.title || '').trim().toLowerCase() === normalizedTitle && /^#[0-9a-f]{6}$/i.test(task.color || '')) {
+      return task.color;
+    }
+  }
+  return null;
+}
+function newTaskColorForTitle(tasks, title, fallbackColor, manuallySelected = false, excludeTaskId = null) {
+  if (manuallySelected) return null;
+  return previousTaskColor(tasks, title, excludeTaskId) || fallbackColor;
+}
+function currentDate() { return new Date(state ? effectiveNow(state.settings) : Date.now()); }
+function localDayKey(date = currentDate()) { return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`; }
+function defaultCalendarStart(tasks = []) { const current = currentDate(); const currentMinutes = current.getHours() * 60 + current.getMinutes(); const starts = [Math.floor(currentMinutes / 30) * 30]; tasks.filter(task => isValidDate(task.start) && sameLocalDay(new Date(task.start), current)).forEach(task => { const start = new Date(task.start); starts.push(Math.floor((start.getHours() * 60 + start.getMinutes()) / 30) * 30); }); return Math.min(...starts, 8 * 60); }
 const DEFAULT_STATE = {
   notes: [{ id: crypto.randomUUID(), title: 'Welcome note', blocks: [{ id: crypto.randomUUID(), title: 'Ideas', html: '<p>Start writing here.</p>', collapsed: false, width: 100, height: 180, fontFamily: 'Arial, sans-serif', customColors: [] }] }],
   tasks: [], stopwatch: { startedAt: null, elapsed: 0, laps: [] },
   countdown: { endsAt: null, remaining: 0, alarmActive: false, occurrence: null, dismissed: false },
-  settings: { textColor: '#d7e3f4', highlightColor: '#123b66', silentNotifications: false, theme: 'dark' },
+  settings: { textColor: '#d7e3f4', highlightColor: '#123b66', silentNotifications: false, theme: 'dark', timeOverride: defaultTimeOverride() },
   calendar: { visibleStart: defaultCalendarStart(), visibleEnd: 1440, visibleStartUserSet: false }
 };
 
-let state;
 let activeNoteId;
 let activeEditor;
 let stopwatchInterval;
@@ -52,6 +88,10 @@ let countdownInterval;
 let calendarInterval;
 let chartInterval;
 let taskBeingEdited;
+let taskEndInputEdited = false;
+let taskEditorRemovedBreaks = new Set();
+let newTaskColorFallback;
+let taskColorManuallySelected = false;
 const STORAGE_KEYS = ['notes', 'tasks', 'stopwatch', 'countdown', 'settings', 'calendar'];
 let calendarScrollTop = 0;
 let calendarScrollToBottom = false;
@@ -69,7 +109,7 @@ let selectedEditorImage = null;
 let resizingEditorImage = false;
 let resizeData = null;
 const $ = selector => document.querySelector(selector);
-const now = () => Date.now();
+const now = () => effectiveNow(state?.settings);
 const clone = value => JSON.parse(JSON.stringify(value));
 
 async function loadState() {
@@ -97,7 +137,11 @@ async function loadState() {
     tasks: Array.isArray(stored.tasks) ? stored.tasks : [],
     stopwatch: stored.stopwatch || clone(DEFAULT_STATE.stopwatch),
     countdown: stored.countdown || clone(DEFAULT_STATE.countdown),
-    settings: { ...clone(DEFAULT_STATE.settings), ...(stored.settings || {}) },
+    settings: {
+      ...clone(DEFAULT_STATE.settings),
+      ...(stored.settings || {}),
+      timeOverride: { ...defaultTimeOverride(), ...(stored.settings?.timeOverride || {}) }
+    },
     calendar: { ...clone(DEFAULT_STATE.calendar), ...(stored.calendar || {}) }
   };
 
@@ -107,6 +151,7 @@ async function loadState() {
 
   applyTheme(state.settings.theme, false);
   applyBackgroundImage(state.settings.backgroundImageUrl);
+  syncTimeOverrideControls();
 
   const storedCalendar = stored.calendar || {};
   const hasPersistedCalendarDay = Object.prototype.hasOwnProperty.call(storedCalendar, 'visibleStartDay');
@@ -565,8 +610,8 @@ function applyTypingShortcut(editor) {
   if (match[1] === '# ') document.execCommand('formatBlock', false, 'h1'); else document.execCommand(match[1][0] === '1' ? 'insertOrderedList' : 'insertUnorderedList');
 }
 
-function dayBounds() { const start = new Date(); start.setHours(0, 0, 0, 0); return { start, end: new Date(start.getTime() + 86400000) }; }
-function shouldRemovePreviousDayTask(task, today = new Date()) {
+function dayBounds() { const start = currentDate(); start.setHours(0, 0, 0, 0); return { start, end: new Date(start.getTime() + 86400000) }; }
+function shouldRemovePreviousDayTask(task, today = currentDate()) {
   const start = new Date(task.start);
   if (!isValidDate(start)) return false;
   const todayStart = new Date(today);
@@ -600,6 +645,20 @@ function taskDisplayEnd(task) {
   if (task.status === 'paused') return new Date(task.end).getTime();
   return task.status === 'extended' ? now() : new Date(task.end).getTime();
 }
+function taskEditorEnd(task, current = now()) {
+  return task.status === 'extended' ? current : new Date(task.end).getTime();
+}
+function taskEditorSavedEnd(task, enteredEnd, endWasEdited) {
+  return task.status === 'extended' && !endWasEdited ? task.end : enteredEnd;
+}
+function updateExtendedTaskEndField() {
+  const form = $('#task-form');
+  if (!form || form.hidden || !taskBeingEdited || taskBeingEdited.status !== 'extended' || taskEndInputEdited) return;
+  const endInput = form.elements.endTime;
+  if (document.activeElement === endInput || document.activeElement === $('#end-am-btn') || document.activeElement === $('#end-pm-btn')) return;
+  setTimeFields(form, 'end', new Date(taskEditorEnd(taskBeingEdited)));
+  updateTaskEditorSummary(new Date(taskBeingEdited.start));
+}
 function taskElapsedEnd(task) {
   if (['active', 'paused'].includes(task.status)) return now();
   return taskDisplayEnd(task);
@@ -614,6 +673,7 @@ function taskElapsedWindow(task, current = now()) {
 }
 function taskCreationStatus(start, end, current, startsNow) {
   if (start < current && end < current) return 'completed';
+  if (start <= current && end > current) return 'active';
   return startsNow ? 'active' : 'scheduled';
 }
 function taskActivityForDay(task, dayStart, dayEnd, current = now()) {
@@ -625,6 +685,21 @@ function taskActivityForDay(task, dayStart, dayEnd, current = now()) {
   const breaks = taskActualBreaks(task, window.end, current);
   const breakDuration = breaks.reduce((total, item) => total + Math.max(0, Math.min(end, item.end) - Math.max(start, item.start)), 0);
   return { workedDuration: Math.max(0, end - start - breakDuration), breakDuration };
+}
+function mergeTaskDurations(tasks) {
+  const grouped = new Map();
+  tasks.forEach(task => {
+    const title = task.title?.trim() || 'Untitled task';
+    const key = title.toLowerCase();
+    const existing = grouped.get(key);
+    if (existing) {
+      existing.duration += task.duration;
+      if (!existing.colors.includes(task.color)) existing.colors.push(task.color);
+    } else {
+      grouped.set(key, { title, color: task.color, colors: [task.color], duration: task.duration });
+    }
+  });
+  return [...grouped.values()].sort((first, second) => second.duration - first.duration);
 }
 function parseBreakIntervals(intervals) {
   return intervals.map(item => ({ start: new Date(item.start).getTime(), end: new Date(item.end).getTime() }))
@@ -653,6 +728,22 @@ function taskBreaks(task, end) {
 function taskActualBreaks(task, end, current = now()) {
   const intervals = Array.isArray(task.actualBreaks) ? task.actualBreaks : task.breaks || [];
   return mergeBreakIntervals(appendOngoingPause(task, parseBreakIntervals(intervals), end, current));
+}
+function setCompletedTaskEnd(task, end) {
+  const endTime = new Date(end).getTime();
+  if (!Number.isFinite(endTime)) return;
+  const endIso = new Date(endTime).toISOString();
+  task.end = endIso;
+  task.actualEnd = endIso;
+  const clipIntervals = intervals => intervals.flatMap(interval => {
+    const start = new Date(interval.start).getTime();
+    const intervalEnd = new Date(interval.end).getTime();
+    if (!Number.isFinite(start) || !Number.isFinite(intervalEnd) || intervalEnd <= start || start >= endTime) return [];
+    const clippedEnd = Math.min(intervalEnd, endTime);
+    return [{ ...interval, end: new Date(clippedEnd).toISOString() }];
+  });
+  if (Array.isArray(task.breaks)) task.breaks = clipIntervals(task.breaks);
+  if (Array.isArray(task.actualBreaks)) task.actualBreaks = clipIntervals(task.actualBreaks);
 }
 function renderTasks() {
   const taskCountBeforeCleanup = state.tasks.length; state.tasks = state.tasks.filter(task => !shouldRemovePreviousDayTask(task)); if (state.tasks.length !== taskCountBeforeCleanup) saveTasks('Previous-day tasks removed');
@@ -734,7 +825,9 @@ function renderTasks() {
   body.addEventListener('scroll', updateCalendarDate);
 }
 function renderTaskColorChart() {
-  const chart = $('#task-color-chart'); chart.replaceChildren();
+  const chart = $('#task-color-chart');
+  const hoveredSliceKey = chart.querySelector('.task-chart-slice:hover')?.dataset.sliceKey;
+  chart.replaceChildren();
   const activityDay = dayBounds();
   const dayStart = activityDay.start.getTime();
   const dayEnd = activityDay.end.getTime();
@@ -780,11 +873,21 @@ function renderTaskColorChart() {
   let angle = 0;
   entries.forEach(([color, duration], index) => {
     const span = duration / totalDuration * 360;
-    const gap = Math.min(3, span / 4);
+    const gap = Math.min(1, span / 4);
     const startAngle = angle + gap; const endAngle = angle + span - gap;
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path'); path.setAttribute('d', donutPath(startAngle, endAngle)); path.setAttribute('fill', color === 'break' ? 'url(#break-pattern)' : color); path.classList.add('task-chart-slice');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path'); path.setAttribute('d', donutPath(startAngle, endAngle)); path.setAttribute('fill', color === 'break' ? 'url(#break-pattern)' : color); path.classList.add('task-chart-slice'); path.dataset.sliceKey = color;
     const label = color === 'break' ? 'Breaks' : categoryLabels.get(color) || 'Miscellaneous';
-    path.addEventListener('mouseenter', () => { centerValue.textContent = formatElapsedDuration(duration); centerValue.style.color = color === 'break' ? 'var(--muted)' : color; centerLabel.textContent = `${label} (${(duration / totalDuration * 100).toFixed(1)}%)`; path.classList.add('is-hovered'); });
+    const showSliceDetails = () => {
+      centerValue.textContent = formatElapsedDuration(duration);
+      centerValue.style.color = color === 'break' ? 'var(--muted)' : color;
+      centerLabel.textContent = `${label} (${(duration / totalDuration * 100).toFixed(1)}%)`;
+      path.classList.add('is-hovered');
+    };
+    if (color === hoveredSliceKey) {
+      path.classList.add('is-hovered', 'no-hover-transition');
+      showSliceDetails();
+    }
+    path.addEventListener('mouseenter', showSliceDetails);
     path.addEventListener('mouseleave', () => { centerValue.textContent = formatElapsedDuration(totalDuration); centerValue.style.color = ''; centerLabel.textContent = 'Total tracked'; path.classList.remove('is-hovered'); });
     svg.appendChild(path); angle += span;
   });
@@ -792,9 +895,13 @@ function renderTaskColorChart() {
   const donut = document.createElement('div'); donut.className = 'task-chart-donut';
   donut.append(pie); chart.appendChild(donut);
   const legend = document.createElement('ul'); legend.className = 'task-color-legend';
-  taskDurations.forEach(task => {
+  mergeTaskDurations(taskDurations).forEach(task => {
     const item = document.createElement('li'); item.className = 'task-chart-legend-item';
-    const swatch = document.createElement('span'); swatch.className = 'task-color-legend-swatch'; swatch.style.backgroundColor = task.color || '#2f6fae';
+    const swatch = document.createElement('span'); swatch.className = 'task-color-legend-swatch';
+    const colors = task.colors.map(color => color || '#2f6fae');
+    swatch.style.background = colors.length > 1
+      ? `linear-gradient(135deg, ${colors.join(', ')})`
+      : colors[0];
     const details = document.createElement('span'); details.className = 'task-chart-legend-details';
     const label = document.createElement('span'); label.textContent = task.title;
     const percentage = document.createElement('small'); percentage.textContent = `${(task.duration / totalDuration * 100).toFixed(1)}%`;
@@ -813,6 +920,50 @@ function renderTaskColorChart() {
     item.append(swatch, details, duration); legend.appendChild(item);
   }
   chart.appendChild(legend);
+  requestAnimationFrame(() => chart.querySelectorAll('.no-hover-transition').forEach(path => path.classList.remove('no-hover-transition')));
+}
+function timeInputMinutes(value) {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
+function timeInputValue(minutes) {
+  const hour = Math.floor(minutes / 60);
+  return `${String(hour).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+}
+function syncTimeOverrideControls() {
+  const slider = $('#time-override-slider');
+  if (!slider) return;
+  const settings = state?.settings || DEFAULT_STATE.settings;
+  const override = { ...defaultTimeOverride(), ...(settings.timeOverride || {}) };
+  slider.min = String(override.startMinutes);
+  slider.max = String(override.endMinutes);
+  slider.value = String(override.selectedMinutes);
+  $('#time-override-start').value = timeInputValue(override.startMinutes);
+  $('#time-override-end').value = timeInputValue(override.endMinutes);
+  $('#time-override-enabled').checked = override.enabled === true;
+  $('#time-override-current').textContent = formatMinutes(override.selectedMinutes);
+}
+function refreshForTimeOverride() {
+  renderTasks();
+  updateStopwatch();
+  updateCountdown();
+  if (taskBeingEdited) updateTaskEditorSummary(new Date(taskBeingEdited.start));
+}
+function updateTimeOverrideBounds() {
+  const start = timeInputMinutes($('#time-override-start').value);
+  const end = timeInputMinutes($('#time-override-end').value);
+  if (start === null || end === null || start >= end) {
+    setStatus('End time must be later than the start time.');
+    syncTimeOverrideControls();
+    return;
+  }
+  const override = state.settings.timeOverride;
+  override.startMinutes = start;
+  override.endMinutes = end;
+  override.selectedMinutes = Math.max(start, Math.min(end, override.selectedMinutes));
+  syncTimeOverrideControls();
+  refreshForTimeOverride();
+  saveSettings();
 }
 function formatElapsedDuration(value) { const minutes = Math.round(value / 60000); const hours = Math.floor(minutes / 60); const remainder = minutes % 60; if (!hours) return `${remainder}m`; if (!remainder) return `${hours}h`; return `${hours}h ${remainder}m`; }
 function calendarMinuteOffset(minute, visibleStart) { return Math.max(0, minute - visibleStart) * CALENDAR_PIXELS_PER_MINUTE; }
@@ -916,22 +1067,29 @@ function syncExtendedTasks(source = state) {
   if (changed) saveTasks();
   return changed;
 }
-function setTaskAmPm(type, period) {
+function setTaskAmPm(type, period, userInitiated = true) {
   const form = $('#task-form');
   if (!form) return;
   if (type === 'start') {
     form.elements.startPeriod.value = period;
     $('#start-am-btn')?.classList.toggle('is-active', period === 'AM');
     $('#start-pm-btn')?.classList.toggle('is-active', period === 'PM');
+    autoSelectEndPeriod();
   } else {
+    if (userInitiated && taskBeingEdited?.status === 'extended') taskEndInputEdited = true;
     form.elements.endPeriod.value = period;
     $('#end-am-btn')?.classList.toggle('is-active', period === 'AM');
     $('#end-pm-btn')?.classList.toggle('is-active', period === 'PM');
   }
-  updateTaskEditorSummary(taskBeingEdited ? new Date(taskBeingEdited.start) : new Date());
+  updateTaskEditorSummary(taskBeingEdited ? new Date(taskBeingEdited.start) : currentDate());
 }
 function editTask(task) {
+  closeTaskColorPopup();
   taskBeingEdited = task;
+  taskColorManuallySelected = false;
+  newTaskColorFallback = null;
+  taskEndInputEdited = false;
+  taskEditorRemovedBreaks = new Set();
   const form = $('#task-form');
   form.hidden = false;
   form.elements.title.value = task.title || '';
@@ -939,14 +1097,12 @@ function editTask(task) {
   form.elements.color.value = task.color || '#A855F7';
   syncTaskColorPicker();
   setTimeFields(form, 'start', new Date(task.start));
-  setTimeFields(form, 'end', new Date(task.end));
+  setTimeFields(form, 'end', new Date(taskEditorEnd(task)));
   $('#task-form-heading').textContent = 'Edit Task';
   $('#delete-task').style.display = 'inline-flex';
   updateTaskEditorSummary(new Date(task.start));
   renderBreakEditor(task);
-  $('#task-meta').textContent = task.actualEnd
-    ? `Scheduled: ${formatDate(new Date(task.end))} · Actual end: ${formatDate(new Date(task.actualEnd))}`
-    : `Scheduled: ${formatDate(new Date(task.start))} - ${formatDate(new Date(task.end))}`;
+  updateExtendedTaskEndField();
   const dynamicActions = $('#task-dynamic-actions');
   dynamicActions.replaceChildren();
   if (task.status !== 'completed') {
@@ -971,12 +1127,69 @@ function renderBreakEditor(task) {
   list.replaceChildren();
   editor.hidden = false;
   const taskDate = new Date(task.start);
-  (task.breaks || []).forEach(breakInterval => appendBreakRow(list, breakInterval, taskDate));
+  taskBreakEntries(task).forEach(({ interval, kind }) => {
+    if (kind === 'scheduled') appendBreakRow(list, interval, taskDate);
+    else appendBreakHistoryRow(list, interval, kind);
+  });
   updateBreakCount();
   $('#add-task-break').onclick = () => {
     appendBreakRow(list, null, taskDate);
     showToast('New break added');
   };
+}
+function taskBreakEntries(task, current = now()) {
+  const entries = new Map();
+  const add = (interval, kind) => {
+    const start = new Date(interval.start).getTime();
+    const end = new Date(interval.end).getTime();
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return;
+    const key = `${start}:${end}`;
+    const previous = entries.get(key);
+    if (!previous || kind !== 'scheduled') entries.set(key, { interval: { start: new Date(start).toISOString(), end: new Date(end).toISOString() }, kind });
+  };
+  (task.breaks || []).forEach(interval => add(interval, 'scheduled'));
+  (task.actualBreaks || []).forEach(interval => add(interval, 'logged'));
+  if (task.status === 'paused' && task.pausedAt) {
+    const start = new Date(task.pausedAt).getTime();
+    if (Number.isFinite(start) && current > start) {
+      add({ start, end: current }, 'ongoing');
+    }
+  }
+  return [...entries.values()].sort((first, second) =>
+    new Date(first.interval.start).getTime() - new Date(second.interval.start).getTime()
+  );
+}
+function appendBreakHistoryRow(list, interval, kind) {
+  const row = document.createElement('div');
+  row.className = `break-history-row break-history-${kind}`;
+  const label = document.createElement('span');
+  label.className = 'break-history-label';
+  label.textContent = kind === 'ongoing' ? 'Break in progress' : 'Logged break';
+  const time = document.createElement('time');
+  time.textContent = `${formatClock(new Date(interval.start))} – ${formatClock(new Date(interval.end))}`;
+  row.append(label, time);
+  if (kind === 'logged') {
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'task-break-remove';
+    removeBtn.title = 'Delete logged break';
+    removeBtn.setAttribute('aria-label', 'Delete logged break');
+    removeBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>';
+    removeBtn.addEventListener('click', () => {
+      taskEditorRemovedBreaks.add(breakIntervalKey(interval));
+      row.remove();
+      updateBreakCount();
+      showToast('Logged break deleted');
+    });
+    row.appendChild(removeBtn);
+  }
+  list.appendChild(row);
+}
+function breakIntervalKey(interval) {
+  return `${new Date(interval.start).getTime()}:${new Date(interval.end).getTime()}`;
+}
+function removeLoggedBreaks(actualBreaks, removedKeys) {
+  return actualBreaks.filter(interval => !removedKeys.has(breakIntervalKey(interval)));
 }
 function setupNewTaskBreakEditor(taskDate) {
   const editor = $('#task-break-editor');
@@ -991,7 +1204,7 @@ function setupNewTaskBreakEditor(taskDate) {
 }
 function updateBreakCount() {
   const list = $('#task-break-list');
-  const rows = list.querySelectorAll('.task-break-row');
+  const rows = list.querySelectorAll('.task-break-row, .break-history-row');
   const count = rows.length;
   $('#task-break-count').textContent = `${count} ${count === 1 ? 'break' : 'breaks'}`;
   let empty = list.querySelector('.breaks-empty-state');
@@ -1005,7 +1218,7 @@ function updateBreakCount() {
   } else if (empty) {
     empty.remove();
   }
-  rows.forEach((row, index) => {
+  list.querySelectorAll('.task-break-row').forEach((row, index) => {
     const title = row.querySelector('.break-title');
     if (title) title.textContent = `Break ${index + 1}`;
   });
@@ -1103,12 +1316,23 @@ function appendBreakRow(list, breakInterval, taskDate) {
     setBreakField(endInput, endAmPm, new Date(breakInterval.end));
     updateRowDuration();
   } else {
+    const form = $('#task-form');
+    const taskStart = parseTimeOnDate(taskDate, form.elements.startTime.value, form.elements.startPeriod.value);
+    const taskEnd = parseTimeOnDate(taskDate, form.elements.endTime.value, form.elements.endPeriod.value);
+    const periods = breakAmPmDefaults(taskStart, taskEnd);
+    startAmPm.textContent = periods.start;
+    endAmPm.textContent = periods.end;
     updateRowDuration();
   }
 
   row.append(rowHeader, inputs, removeBtn);
   list.appendChild(row);
   updateBreakCount();
+}
+function breakAmPmDefaults(taskStart, taskEnd) {
+  const start = taskStart instanceof Date && isValidDate(taskStart) ? (taskStart.getHours() >= 12 ? 'PM' : 'AM') : 'PM';
+  const end = taskEnd instanceof Date && isValidDate(taskEnd) ? (taskEnd.getHours() >= 12 ? 'PM' : 'AM') : start;
+  return { start, end };
 }
 function setBreakField(input, amPmBtn, date) {
   const value = localInputValue(date);
@@ -1117,7 +1341,7 @@ function setBreakField(input, amPmBtn, date) {
   input.value = `${hour % 12 || 12}:${minute}`;
   amPmBtn.textContent = hour >= 12 ? 'PM' : 'AM';
 }
-function updateTaskEditorSummary(taskDate = new Date()) {
+function updateTaskEditorSummary(taskDate = currentDate()) {
   const form = $('#task-form');
   const start = parseTimeOnDate(taskDate, form.elements.startTime.value, form.elements.startPeriod.value);
   const endInput = form.elements.endTime.value.trim();
@@ -1130,7 +1354,7 @@ function updateTaskEditorSummary(taskDate = new Date()) {
   $('#schedule-summary-text').textContent = `Today, ${formatClock(start)} – ${formatClock(end)}`;
   $('#schedule-duration').textContent = formatElapsedDuration(end.getTime() - start.getTime());
 }
-function readBreaks(form, taskDate, taskStart, taskEnd) {
+function readBreaks(form, taskDate, taskStart, taskEnd, clipAfterEnd = false) {
   const rows = [...form.querySelectorAll('.task-break-row')];
   const intervals = [];
   for (const row of rows) {
@@ -1141,8 +1365,9 @@ function readBreaks(form, taskDate, taskStart, taskEnd) {
     const start = parseTimeOnDate(taskDate, startVal, startPeriod);
     const end = parseTimeOnDate(taskDate, endVal, endPeriod);
     if (!start || !end || end <= start) return { error: 'Break end time must be after its start time.' };
-    if (start < taskStart || end > taskEnd) return { error: 'Breaks must stay within the scheduled task time.' };
-    intervals.push({ start: start.getTime(), end: end.getTime() });
+    if (start < taskStart || (end > taskEnd && !clipAfterEnd)) return { error: 'Breaks must stay within the scheduled task time.' };
+    if (clipAfterEnd && start >= taskEnd.getTime()) continue;
+    intervals.push({ start: start.getTime(), end: Math.min(end.getTime(), taskEnd.getTime()) });
   }
   intervals.sort((first, second) => first.start - second.start);
   if (intervals.some((interval, index) => index > 0 && interval.start < intervals[index - 1].end)) {
@@ -1150,12 +1375,31 @@ function readBreaks(form, taskDate, taskStart, taskEnd) {
   }
   return { intervals: intervals.map(interval => ({ start: new Date(interval.start).toISOString(), end: new Date(interval.end).toISOString() })) };
 }
+function splitElapsedBreaks(scheduledBreaks, actualBreaks = [], current = now()) {
+  const logged = [...actualBreaks];
+  const existing = new Set(logged.map(item => `${new Date(item.start).getTime()}:${new Date(item.end).getTime()}`));
+  const scheduled = [];
+  scheduledBreaks.forEach(interval => {
+    const start = new Date(interval.start).getTime();
+    const end = new Date(interval.end).getTime();
+    if (Number.isFinite(start) && Number.isFinite(end) && start < current && end < current) {
+      const key = `${start}:${end}`;
+      if (!existing.has(key)) {
+        logged.push(interval);
+        existing.add(key);
+      }
+    } else {
+      scheduled.push(interval);
+    }
+  });
+  return { scheduledBreaks: scheduled, actualBreaks: logged };
+}
 function breakWindowEnd(task, scheduledEnd) {
-  if (task.status !== 'completed' && now() > scheduledEnd.getTime()) return new Date();
+  if (task.status !== 'completed' && now() > scheduledEnd.getTime()) return currentDate();
   return scheduledEnd;
 }
 function toggleTaskPause(task) {
-  const timestamp = new Date().toISOString();
+  const timestamp = currentDate().toISOString();
   if (task.status === 'paused') {
     if (task.pausedAt) task.actualBreaks = [...(task.actualBreaks || []), { start: task.pausedAt, end: timestamp }];
     task.pausedAt = null;
@@ -1170,15 +1414,14 @@ function toggleTaskPause(task) {
   editTask(task);
 }
 function finishTask(task) {
-  const endedAt = new Date().toISOString();
+  const endedAt = currentDate().toISOString();
   if (task.status === 'paused' && task.pausedAt) {
     task.actualBreaks = [...(task.actualBreaks || []), { start: task.pausedAt, end: endedAt }];
     task.pausedAt = null;
   }
   task.status = 'completed';
-  task.end = endedAt;
+  setCompletedTaskEnd(task, endedAt);
   task.completedAt = endedAt;
-  task.actualEnd = endedAt;
   saveTasks('Task Finished');
   renderTasks();
   editTask(task);
@@ -1221,10 +1464,26 @@ function syncTaskColorPicker() {
     headerBadge.style.boxShadow = `0 0 12px ${input.value}80`;
   }
 }
+function setTaskColorPopup(open, returnFocus = false) {
+  const popup = document.getElementById('task-color-popup');
+  const trigger = document.getElementById('task-header-color');
+  if (!popup || !trigger) return;
+  popup.hidden = !open;
+  trigger.setAttribute('aria-expanded', String(open));
+  if (returnFocus) trigger.focus();
+}
+function closeTaskColorPopup(returnFocus = false) {
+  setTaskColorPopup(false, returnFocus);
+}
 function setupTaskColorPicker() {
   const container = document.getElementById('standard-colors');
   const input = document.querySelector('#task-form [name="color"]');
   if (!container || !input) return;
+  const trigger = document.getElementById('task-header-color');
+  trigger?.addEventListener('click', () => {
+    const popup = document.getElementById('task-color-popup');
+    setTaskColorPopup(popup?.hidden === true);
+  });
   container.replaceChildren();
   STANDARD_COLORS.forEach(([name, hex]) => {
     const swatch = document.createElement('button');
@@ -1237,12 +1496,21 @@ function setupTaskColorPicker() {
     swatch.style.setProperty('--swatch-color', hex);
     swatch.addEventListener('click', () => {
       input.value = hex;
+      taskColorManuallySelected = true;
       syncTaskColorPicker();
+      closeTaskColorPopup(true);
     });
     container.appendChild(swatch);
   });
-  input.addEventListener('input', syncTaskColorPicker);
-  input.addEventListener('change', syncTaskColorPicker);
+  input.addEventListener('input', () => {
+    taskColorManuallySelected = true;
+    syncTaskColorPicker();
+  });
+  input.addEventListener('change', () => {
+    taskColorManuallySelected = true;
+    syncTaskColorPicker();
+    closeTaskColorPopup(true);
+  });
   syncTaskColorPicker();
 }
 function formatMinutes(minutes) { const dayOffset = Math.floor(minutes / 1440); const value = minutes % 1440; const hour = Math.floor(value / 60); const minute = value % 60; const suffix = hour >= 12 ? 'PM' : 'AM'; return `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${suffix}${dayOffset ? ` (+${dayOffset}d)` : ''}`; }
@@ -1262,6 +1530,24 @@ function setTimeFields(form, prefix, date) {
   $(`#${prefix}-pm-btn`)?.classList.toggle('is-active', period === 'PM');
 }
 function parseTimeOnDate(date, timeValue, period) { const match = String(timeValue).trim().match(/^(\d{1,2}):([0-5]\d)$/); if (!match || Number(match[1]) < 1 || Number(match[1]) > 12) return null; const result = new Date(date); result.setHours((Number(match[1]) % 12) + (period === 'PM' ? 12 : 0), Number(match[2]), 0, 0); return isValidDate(result) ? result : null; }
+function shortestEndPeriod(date, startTime, startPeriod, endTime) {
+  const start = parseTimeOnDate(date, startTime, startPeriod);
+  if (!start) return null;
+  return ['AM', 'PM']
+    .map(period => ({ period, end: parseTimeOnDate(date, endTime, period) }))
+    .filter(candidate => candidate.end && candidate.end > start)
+    .sort((first, second) => first.end - second.end)[0]?.period || null;
+}
+function autoSelectEndPeriod() {
+  const form = $('#task-form');
+  if (!form) return;
+  const taskDate = taskBeingEdited ? new Date(taskBeingEdited.start) : currentDate();
+  const period = shortestEndPeriod(taskDate, form.elements.startTime.value, form.elements.startPeriod.value, form.elements.endTime.value);
+  if (!period || form.elements.endPeriod.value === period) return;
+  form.elements.endPeriod.value = period;
+  $('#end-am-btn')?.classList.toggle('is-active', period === 'AM');
+  $('#end-pm-btn')?.classList.toggle('is-active', period === 'PM');
+}
 function overlaps(start, end, excludeId = null) { return state.tasks.some(task => task.id !== excludeId && task.status !== 'completed' && new Date(task.start) < end && new Date(task.end) > start); }
 
 function renderLaps() { $('#lap-list').replaceChildren(...state.stopwatch.laps.map((lap, index) => { const item = document.createElement('label'); item.className = 'lap-row'; item.innerHTML = `<span>Lap ${index + 1} · ${formatDuration(lap.elapsed)}</span>`; const input = document.createElement('input'); input.placeholder = 'Description'; input.value = lap.description || ''; input.addEventListener('input', () => { lap.description = input.value; saveStopwatch(); }); item.appendChild(input); return item; })); }
@@ -1275,12 +1561,29 @@ function startClockLoops() {
   clearInterval(chartInterval);
   stopwatchInterval = setInterval(updateStopwatch, 1000);
   countdownInterval = setInterval(updateCountdown, 1000);
-  chartInterval = setInterval(renderTaskColorChart, 1000);
+  chartInterval = setInterval(() => {
+    renderTaskColorChart();
+    updateExtendedTaskEndField();
+  }, 1000);
   calendarInterval = setInterval(renderTasks, 30000);
 }
 
 function wireEvents() {
   setupTaskColorPicker();
+  const overrideSlider = $('#time-override-slider');
+  overrideSlider?.addEventListener('input', () => {
+    state.settings.timeOverride.selectedMinutes = Number(overrideSlider.value);
+    $('#time-override-current').textContent = formatMinutes(state.settings.timeOverride.selectedMinutes);
+    refreshForTimeOverride();
+  });
+  overrideSlider?.addEventListener('change', () => saveSettings());
+  $('#time-override-start')?.addEventListener('change', updateTimeOverrideBounds);
+  $('#time-override-end')?.addEventListener('change', updateTimeOverrideBounds);
+  $('#time-override-enabled')?.addEventListener('change', () => {
+    state.settings.timeOverride.enabled = $('#time-override-enabled').checked;
+    refreshForTimeOverride();
+    saveSettings();
+  });
   $('#theme-toggle')?.addEventListener('click', () => {
     const nextTheme = state.settings.theme === 'light' ? 'dark' : 'light';
     state.settings.theme = nextTheme;
@@ -1312,15 +1615,32 @@ function wireEvents() {
   $('#end-am-btn')?.addEventListener('click', () => setTaskAmPm('end', 'AM'));
   $('#end-pm-btn')?.addEventListener('click', () => setTaskAmPm('end', 'PM'));
 
+  $('#task-title-input').addEventListener('input', event => {
+    const color = newTaskColorForTitle(
+      state.tasks,
+      event.currentTarget.value,
+      taskBeingEdited ? null : newTaskColorFallback,
+      taskColorManuallySelected,
+      taskBeingEdited?.id
+    );
+    if (color) {
+      $('#task-form').elements.color.value = color;
+      syncTaskColorPicker();
+    }
+  });
+
   $('#new-task').addEventListener('click', () => {
+    closeTaskColorPopup();
     taskBeingEdited = null;
+    taskEndInputEdited = false;
+    taskColorManuallySelected = false;
+    newTaskColorFallback = randomStandardColor();
     const form = $('#task-form');
     form.reset();
-    form.elements.color.value = '#A855F7';
+    form.elements.color.value = newTaskColorFallback;
     syncTaskColorPicker();
     form.hidden = false;
-    $('#task-meta').textContent = '';
-    const start = new Date();
+    const start = currentDate();
     setTimeFields(form, 'start', start);
     form.elements.endTime.value = '';
     const currentPeriod = start.getHours() >= 12 ? 'PM' : 'AM';
@@ -1339,7 +1659,12 @@ function wireEvents() {
   });
 
   const closeTaskModal = () => {
+    closeTaskColorPopup();
     taskBeingEdited = null;
+    taskEndInputEdited = false;
+    taskEditorRemovedBreaks = new Set();
+    taskColorManuallySelected = false;
+    newTaskColorFallback = null;
     $('#task-form').hidden = true;
   };
   $('#cancel-task').addEventListener('click', () => {
@@ -1347,14 +1672,16 @@ function wireEvents() {
     showToast('Cancelled');
   });
   $('#close-task').addEventListener('click', closeTaskModal);
-  $('#task-form').addEventListener('click', event => {
-    if (event.target === $('#task-form')) {
-      closeTaskModal();
+  document.addEventListener('pointerdown', event => {
+    const popup = document.getElementById('task-color-popup');
+    const trigger = document.getElementById('task-header-color');
+    if (!popup?.hidden && !popup.contains(event.target) && !trigger?.contains(event.target)) {
+      closeTaskColorPopup();
     }
   });
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !$('#task-form').hidden) {
-      closeTaskModal();
+    if (event.key === 'Escape' && !$('#task-form').hidden && !$('#task-color-popup').hidden) {
+      closeTaskColorPopup(true);
     }
   });
   $('#delete-task').addEventListener('click', () => {
@@ -1363,19 +1690,24 @@ function wireEvents() {
 
   ['startTime', 'endTime', 'startPeriod', 'endPeriod'].forEach(name => {
     const formControl = document.querySelector(`#task-form [name="${name}"]`);
-    formControl?.addEventListener('input', () => updateTaskEditorSummary(taskBeingEdited ? new Date(taskBeingEdited.start) : new Date()));
-    formControl?.addEventListener('change', () => updateTaskEditorSummary(taskBeingEdited ? new Date(taskBeingEdited.start) : new Date()));
+    const updateTimeFields = () => {
+      if (name === 'endTime' && taskBeingEdited?.status === 'extended') taskEndInputEdited = true;
+      if (name === 'startTime' || name === 'endTime') autoSelectEndPeriod();
+      updateTaskEditorSummary(taskBeingEdited ? new Date(taskBeingEdited.start) : currentDate());
+    };
+    formControl?.addEventListener('input', updateTimeFields);
+    formControl?.addEventListener('change', updateTimeFields);
   });
 
   $('#task-form').addEventListener('submit', event => {
     event.preventDefault();
     const form = event.currentTarget;
-    const taskDate = taskBeingEdited ? new Date(taskBeingEdited.start) : new Date();
+    const taskDate = taskBeingEdited ? new Date(taskBeingEdited.start) : currentDate();
     const enteredStart = parseTimeOnDate(taskDate, form.elements.startTime.value, form.elements.startPeriod.value);
     const endInput = form.elements.endTime.value.trim();
     if (!endInput) return setStatus('Enter an end time.');
     const end = parseTimeOnDate(taskDate, endInput, form.elements.endPeriod.value);
-    const current = new Date();
+    const current = currentDate();
     const startsNow = !taskBeingEdited && enteredStart && enteredStart.getHours() === current.getHours() && enteredStart.getMinutes() === current.getMinutes();
     const start = startsNow ? current : enteredStart;
 
@@ -1393,18 +1725,27 @@ function wireEvents() {
     };
     if (!values.title) return setStatus('Enter a task title.');
 
+    let breakIntervals;
     if (taskBeingEdited) {
-      const breaks = readBreaks(form, taskDate, start, breakWindowEnd(taskBeingEdited, end));
+      const breaks = readBreaks(form, taskDate, start, breakWindowEnd(taskBeingEdited, end), taskBeingEdited.status === 'completed');
       if (breaks.error) return setStatus(breaks.error);
-      values.breaks = breaks.intervals;
+      breakIntervals = breaks.intervals;
     } else {
       const breaks = readBreaks(form, taskDate, start, end);
       if (breaks.error) return setStatus(breaks.error);
-      values.breaks = breaks.intervals;
+      breakIntervals = breaks.intervals;
     }
+    const actualBreaks = taskBeingEdited
+      ? removeLoggedBreaks(taskBeingEdited.actualBreaks || [], taskEditorRemovedBreaks)
+      : [];
+    const recordedBreaks = splitElapsedBreaks(breakIntervals, actualBreaks, current.getTime());
+    values.breaks = recordedBreaks.scheduledBreaks;
+    values.actualBreaks = recordedBreaks.actualBreaks;
 
     if (taskBeingEdited) {
+      values.end = taskEditorSavedEnd(taskBeingEdited, values.end, taskEndInputEdited);
       Object.assign(taskBeingEdited, values);
+      if (taskBeingEdited.status === 'completed') setCompletedTaskEnd(taskBeingEdited, taskBeingEdited.end);
       taskBeingEdited.delayed = false;
       taskBeingEdited.reminded = { ...(taskBeingEdited.reminded || {}), start: false, end: false };
       taskBeingEdited.endReached = false;
@@ -1418,13 +1759,17 @@ function wireEvents() {
         completedAt,
         ...(completedAt ? { actualEnd: completedAt } : {}),
         breaks: values.breaks || [],
-        actualBreaks: [],
+        actualBreaks: values.actualBreaks,
         pausedAt: null
       });
     }
 
     saveTasks('Changes Saved!');
     taskBeingEdited = null;
+    taskEndInputEdited = false;
+    taskEditorRemovedBreaks = new Set();
+    taskColorManuallySelected = false;
+    newTaskColorFallback = null;
     $('#task-break-editor').hidden = true;
     form.reset();
     form.hidden = true;
@@ -1479,16 +1824,16 @@ async function importCategory(event, category) {
 function syncTaskFormWithTask(task) {
   const form = $('#task-form');
   if (!form || form.hidden) return;
+  taskEndInputEdited = false;
+  taskEditorRemovedBreaks = new Set();
   form.elements.title.value = task.title || '';
   form.elements.color.value = task.color || '#A855F7';
   syncTaskColorPicker();
   setTimeFields(form, 'start', new Date(task.start));
-  setTimeFields(form, 'end', new Date(task.end));
+  setTimeFields(form, 'end', new Date(taskEditorEnd(task)));
   renderBreakEditor(task);
   updateTaskEditorSummary(new Date(task.start));
-  $('#task-meta').textContent = task.actualEnd
-    ? `Scheduled: ${formatDate(new Date(task.end))} · Actual end: ${formatDate(new Date(task.actualEnd))}`
-    : `Scheduled: ${formatDate(new Date(task.start))} - ${formatDate(new Date(task.end))}`;
+  updateExtendedTaskEndField();
   const dynamicActions = $('#task-dynamic-actions');
   dynamicActions.replaceChildren();
   if (task.status !== 'completed') {
@@ -1627,9 +1972,15 @@ function handleStorageChanges(changes) {
     const newJson = JSON.stringify(newSettings);
     if (newJson !== lastSavedJson.settings) {
       lastSavedJson.settings = newJson;
-      state.settings = { ...clone(DEFAULT_STATE.settings), ...newSettings };
+      state.settings = {
+        ...clone(DEFAULT_STATE.settings),
+        ...newSettings,
+        timeOverride: { ...defaultTimeOverride(), ...(newSettings.timeOverride || {}) }
+      };
       applyTheme(state.settings.theme);
       applyBackgroundImage(state.settings.backgroundImageUrl);
+      syncTimeOverrideControls();
+      refreshForTimeOverride();
     }
   }
 
@@ -1713,5 +2064,5 @@ if (typeof document !== 'undefined') {
   });
 } else if (typeof module !== 'undefined' && module.exports) {
   // Node test entry point: expose the pure scheduling helpers without starting the UI.
-  module.exports = { delayedAnchors, syncExtendedTasks, taskElapsedWindow, taskCreationStatus, taskActivityForDay, taskBreaks, taskDisplayEnd, parseTimeOnDate, formatDuration, formatElapsedDuration, calendarAxisLabel, calendarDateAtScroll, removeCalendarHour, shouldRemovePreviousDayTask };
+  module.exports = { delayedAnchors, syncExtendedTasks, taskElapsedWindow, taskCreationStatus, effectiveNow, taskActivityForDay, mergeTaskDurations, randomStandardColor, previousTaskColor, newTaskColorForTitle, taskBreaks, taskBreakEntries, taskDisplayEnd, taskEditorEnd, taskEditorSavedEnd, splitElapsedBreaks, removeLoggedBreaks, setCompletedTaskEnd, breakAmPmDefaults, parseTimeOnDate, shortestEndPeriod, formatDuration, formatElapsedDuration, calendarAxisLabel, calendarDateAtScroll, removeCalendarHour, shouldRemovePreviousDayTask };
 }

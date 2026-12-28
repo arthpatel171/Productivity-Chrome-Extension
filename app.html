@@ -28,6 +28,17 @@
       </div>
     </header>
 
+    <section id="time-override-control" class="time-override-control" aria-label="Manual time override" style="display:none;">
+      <label class="time-override-slider-label" for="time-override-slider">Manual time</label>
+      <input id="time-override-slider" class="time-override-slider" type="range" min="480" max="1320" step="1" value="480" aria-label="Select simulated time">
+      <div class="time-override-controls">
+        <label class="time-override-bound">Start <input id="time-override-start" type="time" value="08:00"></label>
+        <output id="time-override-current" class="time-override-current" for="time-override-slider">8:00 AM</output>
+        <label class="time-override-bound">End <input id="time-override-end" type="time" value="22:00"></label>
+        <label class="time-override-toggle"><input id="time-override-enabled" type="checkbox"> Allow override</label>
+      </div>
+    </section>
+
     <nav class="tabs" aria-label="Workspace sections">
       <span class="tab-indicator" aria-hidden="true"></span>
       <button class="tab is-active" type="button" data-view="calendar-view">Calendar</button>
@@ -47,12 +58,25 @@
           <!-- Modal Header -->
           <div class="task-modal-header">
             <div class="task-header-left">
-              <div id="task-header-color" class="task-header-badge"></div>
+              <button id="task-header-color" class="task-header-badge" type="button" aria-label="Choose task color" aria-haspopup="dialog" aria-expanded="false" aria-controls="task-color-popup"></button>
               <h2 id="task-form-heading" class="task-modal-title">Edit Task</h2>
             </div>
             <button id="close-task" class="task-modal-close" type="button" aria-label="Close task details">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
             </button>
+          </div>
+
+          <div id="task-color-popup" class="task-color-popup" role="dialog" aria-label="Choose task color" hidden>
+            <div class="task-color-palette" id="colorPalette">
+              <div class="standard-colors" id="standard-colors"></div>
+              <div class="custom-color-wrapper">
+                <label for="task-custom-color" class="custom-color-label" id="custom-color-label" title="Choose custom color">
+                  <div class="custom-color-preview" id="custom-color-preview"></div>
+                  <span>Custom color</span>
+                  <input type="color" id="task-custom-color" name="color" value="#A855F7" class="sr-only" aria-label="Custom task color">
+                </label>
+              </div>
+            </div>
           </div>
 
           <!-- Modal Scrollable Content Body -->
@@ -65,24 +89,6 @@
                 <label for="task-title-input" class="task-field-label">Task Title</label>
                 <div class="custom-input">
                   <input id="task-title-input" name="title" required placeholder="Enter task title..." class="custom-input-field">
-                </div>
-              </div>
-
-              <!-- Palette Color Selector -->
-              <div class="task-input-group">
-                <div class="task-color-header">
-                  <label class="task-field-label">Task Color</label>
-                  <span id="selected-task-color" class="task-color-label-text">Purple (#A855F7)</span>
-                </div>
-                <div class="task-color-palette" id="colorPalette">
-                  <div class="standard-colors" id="standard-colors"></div>
-                  <div class="custom-color-wrapper">
-                    <label for="task-custom-color" class="custom-color-label" id="custom-color-label" title="Choose custom color">
-                      <div class="custom-color-preview" id="custom-color-preview"></div>
-                      <span>Custom color</span>
-                      <input type="color" id="task-custom-color" name="color" value="#A855F7" class="sr-only" aria-label="Custom task color">
-                    </label>
-                  </div>
                 </div>
               </div>
 
@@ -105,15 +111,13 @@
                 </div>
               </div>
 
-              <div id="task-meta" class="task-meta-sub" aria-live="polite"></div>
-
               <!-- Integrated Time Pickers -->
               <div class="task-time-pickers-grid">
                 <!-- Start Time Group -->
                 <div class="task-time-field">
                   <span class="task-time-label">Start Time</span>
                   <div class="custom-input time-picker-box">
-                    <input name="startTime" id="startTimeInput" type="text" inputmode="numeric" placeholder="h:mm" pattern="[0-9]{1,2}:[0-9]{2}" required class="time-value-input">
+                    <input name="startTime" id="startTimeInput" type="text" inputmode="numeric" placeholder="hh:mm" pattern="[0-9]{1,2}:[0-9]{2}" required class="time-value-input">
                     <div class="ampm-toggle-switch">
                       <button type="button" id="start-am-btn" class="ampm-btn">AM</button>
                       <button type="button" id="start-pm-btn" class="ampm-btn is-active">PM</button>
@@ -126,7 +130,7 @@
                 <div class="task-time-field">
                   <span class="task-time-label">End Time</span>
                   <div class="custom-input time-picker-box">
-                    <input name="endTime" id="endTimeInput" type="text" inputmode="numeric" placeholder="" pattern="[0-9]{1,2}:[0-9]{2}" class="time-value-input">
+                    <input name="endTime" id="endTimeInput" type="text" inputmode="numeric" placeholder="hh:mm" pattern="[0-9]{1,2}:[0-9]{2}" class="time-value-input" required>
                     <div class="ampm-toggle-switch">
                       <button type="button" id="end-am-btn" class="ampm-btn">AM</button>
                       <button type="button" id="end-pm-btn" class="ampm-btn is-active">PM</button>
@@ -141,7 +145,7 @@
             <div id="task-break-editor" class="task-breaks-section">
               <div class="task-breaks-header">
                 <div class="task-breaks-heading-left">
-                  <span class="task-field-label">Scheduled Breaks</span>
+                  <span class="task-field-label">BREAKS</span>
                   <span id="task-break-count" class="break-count-badge">0 breaks</span>
                 </div>
                 <button type="button" id="add-task-break" class="add-break-btn">
