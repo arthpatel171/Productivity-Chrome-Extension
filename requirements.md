@@ -240,6 +240,10 @@ Intervals that meet at the same timestamp do not overlap.
   is created as scheduled.
 - If both the entered start and end times are in the past, the new task is
   created as completed, with its scheduled end recorded as its actual end.
+- If the entered start time is in the past and its end time is in the future,
+  the new task is created as active.
+- While editing an extended task, its end-time field follows the current time
+  until the user manually edits that field.
 - A scheduled task does not accrue work time until the user chooses **Begin**.
   Beginning records its actual start separately from its planned start.
 - Delaying a task moves its planned start, end, and scheduled break times
@@ -249,9 +253,16 @@ Intervals that meet at the same timestamp do not overlap.
 - New tasks may have a start time earlier than, equal to, or later than the
   current time.
 - Existing tasks can be opened by clicking their calendar event.
+- Clicking outside the task editor or pressing Escape does not dismiss it; use
+  its close button, Cancel, or Save Task controls. Escape closes the color
+  palette when that palette is open.
 - Task details use a modal-style editor layout with a colored task badge,
-  grouped title/color controls, a schedule card, a scheduled-breaks section,
+  grouped title/color controls, a schedule card, a **BREAKS** section,
   and a separate action footer.
+- The **BREAKS** section displays recorded past breaks, an ongoing break, and
+  scheduled upcoming breaks for the task.
+- Logged breaks can be removed from the **BREAKS** section; the removal is
+  saved with the task.
 - The task editor matches the dark reference layout: compact header with close
   control, uppercase field labels, rounded dark inputs, a schedule summary pill,
   compact break rows, and colored footer actions.
@@ -260,13 +271,20 @@ Intervals that meet at the same timestamp do not overlap.
 - Editing an existing task uses the task's stored local day and populates its
   stored start and end times.
 - Editing does not expose date fields.
+- While entering a task end time, AM/PM is selected to give the shortest valid
+  same-day duration after the start time; the user can change it manually.
 - Saving an edit updates the task's title, color, start, and end values while
   preserving its existing task identity.
 - Task details allow adding, editing, and removing break intervals.
+- A newly added break defaults its AM/PM controls to the task's start and end
+  periods.
 - A scheduled break must have an end after its start, remain within the task's
   timeline, and not overlap another scheduled break.
 - A scheduled break is a plan and does not count as break time until it is
   actually begun.
+- When saving a task, a break with both start and end strictly before the
+  current time is recorded as an actual break and removed from the scheduled
+  breaks. Ongoing and future breaks remain scheduled.
 - Starting a break manually from the browser popup records an actual break at
   that instant, even if the task had no scheduled break.
 - An actual break remains active until the user ends it, finishes the task, or
@@ -312,6 +330,11 @@ Intervals that meet at the same timestamp do not overlap.
   - Dark Blue
   - Purple
 - The selected standard color is visibly highlighted.
+- Clicking the task color dot in the editor header opens the color palette.
+- Opening a new task selects a random color from the ten standard presets.
+- While creating or editing a task, typing a title matching another existing
+  task immediately selects that task's color. A manual color selection takes
+  precedence.
 - A **Choose custom color** button opens the browser's native color picker.
 - Standard and custom colors are stored in the task's `color` field.
 - Task events use the stored task color.
@@ -338,6 +361,10 @@ Intervals that meet at the same timestamp do not overlap.
   current timestamp.
 - Finishing a task ends its actual work/break history at that timestamp;
   subsequent whitespace is not counted as task or break time.
+- Finishing a task removes scheduled and actual breaks starting at or after its
+  effective end, and clips any break that crosses that end.
+- Editing a completed task's end time updates its chart end and applies the
+  same break cleanup.
 - Clicking **Delete task** asks for confirmation before removing the task.
 - The task delete control uses the same compact red trash button as note
   deletion.
@@ -461,6 +488,8 @@ Intervals that meet at the same timestamp do not overlap.
 - The fixed selected time does not advance on its own. Moving the slider updates
   workspace time-dependent displays and background task checks; Chrome real-time
   alarms and midnight cleanup are suspended while override is on.
+- Moving the override past an active task's end or an ongoing break's end shows
+  the corresponding notification once.
 - An **Activity Breakdown** donut chart is placed below the calendar.
 - The chart header displays the displayed activity day's total tracked time and
   a Live Sync indicator.
@@ -517,9 +546,12 @@ Intervals that meet at the same timestamp do not overlap.
   current task end.
 - The chart legend displays each task's elapsed worked time in hours and
   minutes. Total break time is also displayed when breaks exist.
-- The legend uses one bordered row per task, showing its color, title,
+- The legend uses one bordered row per distinct task title, showing its color, title,
   percentage, and elapsed duration. Breaks use a diagonal stripe swatch and
   are shown as **Breaks**.
+- Tasks with matching titles combine their elapsed work durations and
+  percentages into one legend row.
+- Task legend rows are sorted by elapsed duration, longest first.
 
 ### 7.6 Activity-day boundaries and historical data
 

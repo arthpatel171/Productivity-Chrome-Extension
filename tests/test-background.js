@@ -129,6 +129,40 @@ scenario('Time override: background task timing follows the selected clock and s
   assert.ok(env.alarmByName(`task-end-${task.id}`), 'disabling override restores real-time alarm scheduling');
 });
 
+scenario('Time override: moving past task and active break end sends both notifications', async () => {
+  const t0 = baseTime();
+  const breakStart = t0 + 5 * HOUR;
+  const breakEnd = breakStart + 15 * MIN;
+  const taskEnd = t0 + 7 * HOUR;
+  const task = makeTask({
+    status: 'paused',
+    start: isoAt(t0 + 2 * HOUR),
+    end: isoAt(taskEnd),
+    pausedAt: isoAt(breakStart),
+    breaks: [{ start: isoAt(breakStart), end: isoAt(breakEnd) }]
+  });
+  const timeOverride = selectedMinutes => ({
+    enabled: true,
+    startMinutes: 8 * 60,
+    endMinutes: 22 * 60,
+    selectedMinutes
+  });
+  const env = createEnv(t0);
+  env.seed({
+    tasks: [task],
+    settings: { timeOverride: timeOverride(new Date(breakStart).getHours() * 60) },
+    countdown: { endsAt: null, dismissed: false }
+  });
+
+  await env.onStartup();
+  assert.equal(env.notification(breakNotifId(task.id, 'end', breakEnd)), undefined);
+  await env.save({ settings: { timeOverride: timeOverride(new Date(breakEnd).getHours() * 60 + new Date(breakEnd).getMinutes()) } });
+  assert.ok(env.notification(breakNotifId(task.id, 'end', breakEnd)), 'moving to break end shows the resume notification');
+
+  await env.save({ settings: { timeOverride: timeOverride(new Date(taskEnd).getHours() * 60) } });
+  assert.ok(env.notification(taskNotifId(task.id, 'end')), 'moving to task end shows the task notification');
+});
+
 scenario('Time tools: countdown that hit zero while the browser was closed is delivered once on startup', async () => {
   const t0 = baseTime();
   const env = createEnv(t0);
@@ -261,6 +295,31 @@ scenario('Task finish: Finish completes the task and clears all alerts and alarm
   assert.ok(done.actualEnd, 'actual end recorded');
   assert.equal(env.notificationsAll().size, 0);
   assert.deepEqual(env.alarmsAll().filter(a => a.name.includes(task.id)), []);
+});
+
+scenario('Task finish: future breaks are removed and overlapping breaks stop at completion', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const task = makeTask({
+    status: 'active',
+    start: isoAt(t0 - HOUR),
+    end: isoAt(t0 + HOUR),
+    breaks: [
+      { start: isoAt(t0 - 5 * MIN), end: isoAt(t0 + 5 * MIN) },
+      { start: isoAt(t0 + 10 * MIN), end: isoAt(t0 + 15 * MIN) }
+    ],
+    actualBreaks: [
+      { start: isoAt(t0 - 5 * MIN), end: isoAt(t0 + 5 * MIN) },
+      { start: isoAt(t0 + 10 * MIN), end: isoAt(t0 + 15 * MIN) }
+    ]
+  });
+  env.seed({ tasks: [task], settings: {}, countdown: { endsAt: null } });
+
+  await env.send({ type: 'TASK_ACTION', taskId: task.id, action: 'finish' });
+
+  const done = env.task(task.id);
+  assert.deepEqual(done.breaks, [{ start: isoAt(t0 - 5 * MIN), end: isoAt(t0) }]);
+  assert.deepEqual(done.actualBreaks, [{ start: isoAt(t0 - 5 * MIN), end: isoAt(t0) }]);
 });
 
 scenario('Popup task action waits for background completion before acknowledging', async () => {

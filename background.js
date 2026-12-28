@@ -45,6 +45,23 @@ function effectiveNow(settings, actualNow = Date.now()) {
   return date.getTime();
 }
 
+function setCompletedTaskEnd(task, end) {
+  const endTime = new Date(end).getTime();
+  if (!Number.isFinite(endTime)) return;
+  const endIso = new Date(endTime).toISOString();
+  task.end = endIso;
+  task.actualEnd = endIso;
+  for (const key of ['breaks', 'actualBreaks']) {
+    if (!Array.isArray(task[key])) continue;
+    task[key] = task[key].flatMap(interval => {
+      const start = new Date(interval.start).getTime();
+      const intervalEnd = new Date(interval.end).getTime();
+      if (!Number.isFinite(start) || !Number.isFinite(intervalEnd) || intervalEnd <= start || start >= endTime) return [];
+      return [{ ...interval, end: new Date(Math.min(intervalEnd, endTime)).toISOString() }];
+    });
+  }
+}
+
 function shouldRemovePreviousDayTask(task, today = new Date()) {
   const start = new Date(task.start);
   if (Number.isNaN(start.getTime())) return false;
@@ -266,9 +283,16 @@ async function checkMissedTasks() {
       const bStart = new Date(b.start).getTime();
       const bEnd = new Date(b.end).getTime();
       const bKey = `break-start-${bStart}`;
+      const breakEndKey = `break-end-${bEnd}`;
       if (['active', 'extended', 'running', 'in-progress'].includes(task.status) && !task.delayed && bStart <= current && bEnd > current && !task.reminded?.[bKey]) {
         task.reminded = { ...(task.reminded || {}), [bKey]: true };
         await showBreakNotification(task, bStart, 'start');
+      }
+      if (task.status === 'paused' && !task.delayed && task.pausedAt &&
+          new Date(task.pausedAt).getTime() < bEnd && bEnd <= current &&
+          !task.reminded?.[breakEndKey]) {
+        task.reminded = { ...(task.reminded || {}), [breakEndKey]: true };
+        await showBreakNotification(task, bEnd, 'end');
       }
     }
   }
@@ -507,7 +531,7 @@ async function handleMessage(message) {
         task.actualBreaks = [...(task.actualBreaks || []), { start: task.pausedAt, end: endedAt }];
         task.pausedAt = null;
       }
-      task.status = 'completed'; task.end = endedAt; task.actualEnd = task.end; task.completedAt = task.end;
+      task.status = 'completed'; setCompletedTaskEnd(task, endedAt); task.completedAt = task.end;
       const allAlarms = await chrome.alarms.getAll();
       await Promise.all(allAlarms
         .filter(a => a.name.startsWith(`task-break-snooze-${task.id}-`))
