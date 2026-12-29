@@ -9,6 +9,22 @@ const MIDNIGHT_CLEANUP = 'midnight-task-cleanup';
 const COUNTDOWN_NOTIFICATION = 'offline-workspace-countdown';
 const TASK_NOTIFICATION = (taskId, kind) => `offline-workspace-task-${kind}-${taskId}`;
 const BREAK_NOTIFICATION = (taskId, breakTime, kind) => `offline-workspace-task-break-${kind}-${taskId}-${breakTime}`;
+const sameLocalDay = (first, second) => first.getFullYear() === second.getFullYear() && first.getMonth() === second.getMonth() && first.getDate() === second.getDate();
+const isSingleDayTask = task => {
+  const start = new Date(task?.start);
+  const end = new Date(task?.end);
+  if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || end <= start || !sameLocalDay(start, end)) return false;
+  for (const value of [task.actualEnd, task.completedAt, task.pausedAt, task.originalStart, task.originalEnd].filter(Boolean)) {
+    const date = new Date(value);
+    if (!Number.isFinite(date.getTime()) || !sameLocalDay(start, date)) return false;
+  }
+  const intervals = [...(Array.isArray(task.breaks) ? task.breaks : []), ...(Array.isArray(task.actualBreaks) ? task.actualBreaks : [])];
+  return intervals.every(interval => {
+    const breakStart = new Date(interval?.start);
+    const breakEnd = new Date(interval?.end);
+    return Number.isFinite(breakStart.getTime()) && Number.isFinite(breakEnd.getTime()) && breakEnd > breakStart && sameLocalDay(start, breakStart) && sameLocalDay(start, breakEnd);
+  });
+};
 const ICON_URL = 'icon-128.png';
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -62,21 +78,6 @@ function setCompletedTaskEnd(task, end) {
   }
 }
 
-function shouldRemovePreviousDayTask(task, today = new Date()) {
-  const start = new Date(task.start);
-  if (Number.isNaN(start.getTime())) return false;
-  const todayStart = new Date(today);
-  todayStart.setHours(0, 0, 0, 0);
-  if (start >= todayStart) return false;
-
-  const status = String(task.status || '').toLowerCase().replaceAll('_', '-');
-  if (status === 'completed') return true;
-  if (task.delayed || ['active', 'extended', 'paused', 'running', 'in-progress'].includes(status)) return false;
-
-  const end = new Date(task.end);
-  return Number.isNaN(end.getTime()) || end < todayStart;
-}
-
 async function getState() {
   const result = await chrome.storage.local.get(['tasks', 'settings', 'countdown', 'todoState']);
   let tasks = result.tasks;
@@ -87,7 +88,7 @@ async function getState() {
     settings = result.todoState.settings;
     countdown = result.todoState.countdown;
   }
-  tasks = Array.isArray(tasks) ? tasks : [];
+  tasks = Array.isArray(tasks) ? tasks.filter(isSingleDayTask) : [];
   settings = settings || {};
   settings = { ...settings, silentNotifications: settings.silentNotifications ?? settings.enabled === false };
   countdown = countdown || { endsAt: null };
@@ -106,16 +107,6 @@ async function scheduleAllTasks() {
     await showCountdownNotification();
   }
   const currentTasks = state.tasks || [];
-  const removedTasks = currentTasks.filter(task => shouldRemovePreviousDayTask(task, new Date(current)));
-  state.tasks = currentTasks.filter(task => !removedTasks.includes(task));
-  if (removedTasks.length) {
-    await chrome.storage.local.set({ tasks: state.tasks });
-    await Promise.all(removedTasks.flatMap(task => [
-      chrome.notifications.clear(TASK_NOTIFICATION(task.id, 'start')),
-      chrome.notifications.clear(TASK_NOTIFICATION(task.id, 'end')),
-      clearTaskBreakNotifications(task.id)
-    ]));
-  }
   const alarms = await chrome.alarms.getAll();
   await Promise.all(alarms.filter(alarm =>
     alarm.name.startsWith('task-start-') ||
@@ -137,7 +128,7 @@ async function scheduleAllTasks() {
     }
   }
 
-  if (!timeOverrideEnabled) await chrome.alarms.create(MIDNIGHT_CLEANUP, { when: nextLocalMidnight() });
+  await chrome.alarms.create(MIDNIGHT_CLEANUP, { when: nextLocalMidnight() });
   if (state.settings?.silentNotifications === true) {
     await chrome.notifications.clear(COUNTDOWN_NOTIFICATION);
     await Promise.all((state.tasks || []).flatMap(task => [
@@ -188,11 +179,12 @@ function nextLocalMidnight() {
 }
 async function handleAlarm(alarm) {
   const clockState = await getState();
-  if (clockState.settings.timeOverride?.enabled) return;
   if (alarm.name === MIDNIGHT_CLEANUP) {
+    await clearCalendarTasks();
     await scheduleAllTasks();
     return;
   }
+  if (clockState.settings.timeOverride?.enabled) return;
   if (alarm.name === TASK_TICK) {
     const state = await getState();
     if (shiftExtendedTasks(state)) await chrome.storage.local.set({ tasks: state.tasks });
@@ -261,6 +253,24 @@ async function handleAlarm(alarm) {
   await chrome.storage.local.set({ tasks: state.tasks });
   await showTaskNotification(task, match[1]);
 }
+async function clearCalendarTasks() {
+  const tasks = (await getState()).tasks || [];
+  await chrome.storage.local.set({
+    tasks: [],
+    calendar: { visibleEnd: 1440, visibleStartUserSet: false, visibleEndDay: null }
+  });
+  const alarms = await chrome.alarms.getAll();
+  await Promise.all(alarms.filter(alarm =>
+    alarm.name.startsWith('task-start-') || alarm.name.startsWith('task-end-') ||
+    alarm.name.startsWith('task-break-start-') || alarm.name.startsWith('task-break-end-') ||
+    alarm.name.startsWith('task-break-snooze-') || alarm.name === TASK_TICK
+  ).map(alarm => chrome.alarms.clear(alarm.name)));
+  await Promise.all(tasks.flatMap(task => [
+    chrome.notifications.clear(TASK_NOTIFICATION(task.id, 'start')),
+    chrome.notifications.clear(TASK_NOTIFICATION(task.id, 'end')),
+    clearTaskBreakNotifications(task.id)
+  ]));
+}
 
 async function checkMissedTasks() {
   const state = await getState();
@@ -309,6 +319,7 @@ function shiftExtendedTasks(state) {
       const baseStart = new Date(task.originalStart || task.start).getTime();
       const baseEnd = new Date(task.originalEnd || task.end).getTime();
       const desiredStart = baseStart + Math.max(0, current - sourceEnd);
+      if (!sameLocalDay(new Date(baseStart), new Date(desiredStart)) || !sameLocalDay(new Date(desiredStart), new Date(desiredStart + (baseEnd - baseStart)))) return;
       if (new Date(task.start).getTime() !== desiredStart) {
         task.originalStart = task.originalStart || task.start;
         task.originalEnd = task.originalEnd || task.end;

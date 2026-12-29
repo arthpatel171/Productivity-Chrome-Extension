@@ -380,8 +380,7 @@ Intervals that meet at the same timestamp do not overlap.
 
 ### 7.1 Calendar view
 
-- The Calendar tab opens at the current activity day and can continue into
-  following calendar dates when tasks are extended or shifted.
+- The Calendar tab shows the current local date only.
 - The calendar has a vertical time axis.
 - Grid lines and labels use 30-minute intervals.
 - The calendar scale is 2 pixels per minute, or 60 pixels per 30 minutes.
@@ -390,26 +389,17 @@ Intervals that meet at the same timestamp do not overlap.
 - The current time is shown with a current-time marker.
 - The calendar body is vertically scrollable.
 - Calendar scroll position is preserved when the calendar rerenders.
-- The date in the calendar header follows the date at the top of the visible
-  timeline and advances after scrolling past midnight.
+- Calendar tasks start and end on the same local date. The calendar does not
+  display or schedule a task across a date boundary.
+- The header always shows the current local date, even when the calendar body
+  is scrolled.
 - The calendar rerenders periodically while open.
-- The hour adjustment controls stay in a static footer outside the scrolling
-  timeline, with styling similar to the calendar header.
 
 ### 7.2 Automatic visible start
 
-- The timeline continues past midnight when an extended task and shifted tasks
-  require after-midnight space. It adds successive after-midnight hours as
-  needed rather than truncating tasks at 11:59 PM.
-- The **+** button at the bottom of the calendar adds one hour to the visible
-  timeline each time it is clicked.
-- The **−** button removes one hour and is disabled only when one hour remains
-  between the visible start and end.
-- After midnight, time-axis labels wrap to clock time without a day or date
-  indicator. When an hour is added, the midnight boundary is labeled 12:00 AM
-  and the end of the first added hour is labeled 12:59 AM.
-- The visible end time is retained for the current date and resets at the next
-  local day.
+- The calendar timeline is limited to the current local date.
+- The visible calendar range ends at local midnight and has no add or remove
+  hour controls.
 - There is no visible-end textbox and no draggable calendar boundary.
 - The automatic visible start is calculated from the current local time rounded
   down to the preceding 30-minute boundary, capped at 8:00 AM.
@@ -428,12 +418,12 @@ Intervals that meet at the same timestamp do not overlap.
   calculation during the current extension session. The automatic start is
   calculated in memory when the extension is first opened for the day and is
   not stored as a day-specific value.
-- If the visible start is 11:59 PM and the schedule continues, the timeline
-  continues into after-midnight hours instead of omitting the task schedule.
+- Tasks whose start and end fall on different local dates are rejected,
+  including tasks imported from JSON.
 
 ### 7.3 Task event display
 
-- Events are clipped to the visible calendar viewport, not to midnight.
+- Events are clipped to the current-day calendar viewport.
 - Clipping does not modify task data.
 - Tasks outside the displayed timeline window are not displayed in that view.
 - Scheduled task events use the task's selected color for their fill and side
@@ -467,8 +457,7 @@ Intervals that meet at the same timestamp do not overlap.
   break time.
 - If an extended task is finished during a break, both the break and task end
   at that timestamp. If finished during work, only the task ends.
-- There is no midnight cutoff for extension or cascading task shifts. The
-  calendar adds after-midnight hours as needed to fit the resulting schedule.
+- Task extension and cascading shifts stop at the local date boundary.
 - When a shifted task's effective start time has arrived, its start
   notification is delivered immediately if it has not already been started
   or delayed.
@@ -525,9 +514,7 @@ Intervals that meet at the same timestamp do not overlap.
   starts; future time and whitespace are excluded from the tracked total.
 - Whitespace between tasks and after a task finishes is not counted.
 - The chart clips work and break intervals to the displayed activity-day
-  window. A task crossing midnight contributes only the interval portions
-  inside each respective day window; crossing midnight alone does not reset,
-  finish, or otherwise alter the task.
+  window. Calendar tasks cannot cross a local date boundary.
 - The chart displays an activity day from its defined day start to its defined
   day end, even when those boundaries are not midnight.
 - A whitespace interval longer than four hours during night-time hours starts
@@ -560,23 +547,16 @@ Intervals that meet at the same timestamp do not overlap.
 
 ### 7.6 Activity-day boundaries and historical data
 
-- Midnight alone does not end an active task, truncate the timeline, or delete
-  its data.
-- Tasks and actual break intervals crossing midnight remain continuous.
-- Unfinished active, paused, extended, and delayed tasks survive date rollover;
-  completed tasks and stale, unstarted tasks from prior days can be cleaned up.
-- The calendar can display successive days' hours as an extended schedule
-  requires.
-- Activity-day chart totals use their day-window intersections, so a
-  cross-midnight task can contribute to more than one day without counting
-  outside either day's window.
+- At local midnight, all stored calendar tasks and calendar view settings are
+  cleared. Notes, timers, and general settings remain stored.
+- Tasks cannot continue into a new local date. A task still active at midnight
+  is removed with the rest of the calendar data.
 - A nighttime whitespace interval strictly longer than four hours begins a
   new activity day. The clock range that qualifies as night-time is not defined
   by this example and requires a product decision.
 - Product input is also required to decide whether that new day starts at the
   beginning or end of the qualifying whitespace interval.
-- Past task and break timing remains available for recalculating historical
-  activity-day charts after timeline edits.
+- Imported or previously stored tasks that cross local dates are discarded.
 
 ### 7.7 Worked task, break, and whitespace example
 
@@ -757,12 +737,11 @@ The following are not implemented:
 - The calendar displays exact-time task boxes on a scrollable 30-minute grid.
 - Calendar automatic start calculation keeps every current-day task visible.
 - Extended tasks retain their fill color and use a solid red side bar.
-- Extended tasks continue across midnight when needed; later tasks shift only
-  after available whitespace is consumed, with their durations preserved.
+- Task extensions and later-task shifts remain within the same local date.
 - Actual work and break intervals are distinct; scheduled tasks and whitespace
   do not count as activity.
 - The Activity Breakdown clips actual work and break time to activity-day
-  boundaries, including for tasks that cross midnight.
+  boundaries. Calendar tasks cannot cross local dates.
 - A nighttime whitespace interval longer than four hours begins a new activity
   day; the qualifying night-time range remains to be specified.
 - The stopwatch, laps, and countdown operate and persist through reloads.

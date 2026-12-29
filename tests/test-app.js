@@ -362,17 +362,6 @@ scenario('syncExtendedTasks: extended task pushes later tasks and leaves delayed
   assert.equal(state.tasks.find(t => t.id === 'b').start, backlogStart, 'delayed backlog keeps its own sliding slot, untouched by push-back');
 });
 
-scenario('syncExtendedTasks: active extension continues past midnight', () => {
-  const nowMs = Date.now();
-  const yesterday = startOfToday() - 24 * HOUR;
-  const extended = { id: 'overnight', status: 'extended', start: iso(yesterday + HOUR), end: iso(yesterday + 23 * HOUR), breaks: [] };
-  const state = { tasks: [extended] };
-
-  assert.equal(app.syncExtendedTasks(state), false);
-  assert.equal(extended.status, 'extended', 'midnight does not complete an unfinished extension');
-  closeTo(app.taskDisplayEnd(extended), nowMs, 3000, 'extended task remains visible through the current time');
-});
-
 scenario('taskDisplayEnd: paused task keeps its scheduled end and break overlay stops at now', () => {
   const nowMs = Date.now();
   const active = { status: 'active', start: iso(nowMs - HOUR), end: iso(nowMs + HOUR) };
@@ -404,41 +393,18 @@ scenario('parseTimeOnDate and formatters behave as the task editor expects', () 
   assert.equal(app.formatElapsedDuration(2 * HOUR), '2h');
 });
 
-scenario('calendarAxisLabel: added hours wrap at midnight without a day marker', () => {
+scenario('calendar tasks must have valid ordered endpoints on one local day', () => {
+  const day = new Date(2026, 11, 28, 0, 0, 0, 0);
+  const start = new Date(day); start.setHours(23, 55);
+  const sameDayEnd = new Date(day); sameDayEnd.setHours(23, 59);
+  const nextDayEnd = new Date(day); nextDayEnd.setDate(nextDayEnd.getDate() + 1); nextDayEnd.setHours(0, 5);
+  assert.equal(app.isSingleDayTask({ start: start.toISOString(), end: sameDayEnd.toISOString() }), true);
+  assert.equal(app.isSingleDayTask({ start: start.toISOString(), end: nextDayEnd.toISOString() }), false);
+  assert.equal(app.isSingleDayTask({ start: sameDayEnd.toISOString(), end: start.toISOString() }), false);
+});
+
+scenario('calendarAxisLabel: calendar ends at the final minute of the local day', () => {
   assert.equal(app.calendarAxisLabel(1440, 1440), '11:59 PM');
-  assert.equal(app.calendarAxisLabel(1440, 1500), '12:00 AM');
-  assert.equal(app.calendarAxisLabel(1500, 1500), '12:59 AM');
-  assert.equal(app.calendarAxisLabel(1500, 1560), '1:00 AM');
-  assert.equal(app.calendarAxisLabel(1560, 1560), '1:59 AM');
-});
-
-scenario('calendarDateAtScroll: header date advances when the top of the timeline passes midnight', () => {
-  const dayStart = new Date(2026, 11, 26, 0, 0, 0, 0);
-  const minutesUntilMidnight = 1440 - 8 * 60;
-  const beforeMidnight = app.calendarDateAtScroll(dayStart, 8 * 60, (minutesUntilMidnight - 1) * 2);
-  const afterMidnight = app.calendarDateAtScroll(dayStart, 8 * 60, minutesUntilMidnight * 2);
-  assert.equal(beforeMidnight.getDate(), 26);
-  assert.equal(afterMidnight.getDate(), 27);
-});
-
-scenario('removeCalendarHour: removes one hour without shortening the original day', () => {
-  assert.equal(app.removeCalendarHour(1560, 480), 1500);
-  assert.equal(app.removeCalendarHour(1500, 480), 1440);
-  assert.equal(app.removeCalendarHour(1440, 480), 1380);
-  assert.equal(app.removeCalendarHour(540, 480), 540, 'the window never shrinks below one hour');
-});
-
-scenario('previous-day cleanup keeps unfinished active tasks but drops stale and completed tasks', () => {
-  const today = new Date(2026, 11, 26, 12, 0);
-  const yesterday = new Date(2026, 11, 25, 12, 0);
-  const tomorrow = new Date(2026, 11, 27, 1, 0);
-  const task = (status, end, extra = {}) => ({ status, start: yesterday.toISOString(), end: end.toISOString(), ...extra });
-
-  assert.equal(app.shouldRemovePreviousDayTask(task('active', yesterday), today), false);
-  assert.equal(app.shouldRemovePreviousDayTask(task('paused', yesterday), today), false);
-  assert.equal(app.shouldRemovePreviousDayTask(task('scheduled', tomorrow), today), false, 'scheduled task spanning midnight remains');
-  assert.equal(app.shouldRemovePreviousDayTask(task('scheduled', yesterday), today), true);
-  assert.equal(app.shouldRemovePreviousDayTask(task('completed', yesterday), today), true);
 });
 
 scenario('manifest: MV3, notification-capable, and touches no websites', () => {

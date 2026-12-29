@@ -119,7 +119,7 @@ scenario('Time override: background task timing follows the selected clock and s
   assert.equal(env.task(task.id).status, 'extended', 'the simulated time has passed the task end');
   assert.ok(env.notification(taskNotifId(task.id, 'end')), 'the finish notification follows the overridden clock');
   assert.equal(env.alarmByName(`task-end-${task.id}`), undefined, 'real-time alarms are not scheduled in fixed-clock mode');
-  assert.equal(env.alarmByName('midnight-task-cleanup'), undefined, 'real midnight cleanup is suspended in fixed-clock mode');
+  assert.ok(env.alarmByName('midnight-task-cleanup'), 'calendar data still clears at real local midnight in fixed-clock mode');
 
   const pausedAt = new Date(simulatedNow).toISOString();
   await env.send({ type: 'TASK_ACTION', taskId: task.id, action: 'pause' });
@@ -634,7 +634,7 @@ scenario('Silent mode suppresses alerts, clears ones already shown, and rebuildi
   assert.ok(env.notification(taskNotifId(task.id, 'start')), 'alerts resume after silent mode is turned off');
 });
 
-scenario('Night rollover: active task survives and stale previous-day task is cleaned', async () => {
+scenario('Night rollover: calendar tasks and their alerts are cleared', async () => {
   const t0 = baseTime();
   const env = createEnv(t0);
   const task = makeTask({ status: 'active', start: isoAt(t0 - HOUR), end: isoAt(t0 + 30 * MIN) });
@@ -648,9 +648,9 @@ scenario('Night rollover: active task survives and stale previous-day task is cl
 
   env.advance(11 * HOUR); // to local midnight
   await env.fireAllDue();
-  assert.deepEqual(env.tasks().map(item => item.id), [task.id], 'unfinished task stays in storage for popup and calendar detection');
-  assert.ok(env.notification(taskNotifId(task.id, 'end')), 'active task alert remains available');
-  assert.equal(env.notification(taskNotifId(staleTask.id, 'start')), undefined, 'stale task alert is cleared');
+  assert.deepEqual(env.tasks(), [], 'all calendar tasks are removed at midnight');
+  assert.equal(env.notification(taskNotifId(task.id, 'end')), undefined, 'active task alert is cleared');
+  assert.equal(env.notification(taskNotifId(staleTask.id, 'start')), undefined, 'scheduled task alert is cleared');
   const midnight = env.alarmByName('midnight-task-cleanup');
   assert.ok(midnight && midnight.when > env.clock.now, 'next midnight re-armed');
   noRepeatingAlarms(env);

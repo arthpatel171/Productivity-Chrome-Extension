@@ -78,7 +78,7 @@ const DEFAULT_STATE = {
   tasks: [], stopwatch: { startedAt: null, elapsed: 0, laps: [] },
   countdown: { endsAt: null, remaining: 0, alarmActive: false, occurrence: null, dismissed: false },
   settings: { textColor: '#d7e3f4', highlightColor: '#123b66', silentNotifications: false, theme: 'dark', timeOverride: defaultTimeOverride() },
-  calendar: { visibleStart: defaultCalendarStart(), visibleEnd: 1440, visibleStartUserSet: false }
+  calendar: { visibleStart: defaultCalendarStart(), visibleStartUserSet: false }
 };
 
 let activeNoteId;
@@ -94,7 +94,6 @@ let newTaskColorFallback;
 let taskColorManuallySelected = false;
 const STORAGE_KEYS = ['notes', 'tasks', 'stopwatch', 'countdown', 'settings', 'calendar'];
 let calendarScrollTop = 0;
-let calendarScrollToBottom = false;
 let calendarDay;
 let saving = false;
 const lastSavedJson = {
@@ -132,9 +131,11 @@ async function loadState() {
     });
   }
 
+  const storedTasks = Array.isArray(stored.tasks) ? stored.tasks : [];
+  const removedInvalidCalendarTasks = storedTasks.some(task => !isSingleDayTask(task));
   state = {
     notes: Array.isArray(stored.notes) && stored.notes.length ? stored.notes : clone(DEFAULT_STATE.notes),
-    tasks: Array.isArray(stored.tasks) ? stored.tasks : [],
+    tasks: storedTasks.filter(isSingleDayTask),
     stopwatch: stored.stopwatch || clone(DEFAULT_STATE.stopwatch),
     countdown: stored.countdown || clone(DEFAULT_STATE.countdown),
     settings: {
@@ -145,21 +146,13 @@ async function loadState() {
     calendar: { ...clone(DEFAULT_STATE.calendar), ...(stored.calendar || {}) }
   };
 
-  const taskCountBeforeCleanup = state.tasks.length;
-  state.tasks = state.tasks.filter(task => !shouldRemovePreviousDayTask(task));
-  const removedPreviousDayTasks = state.tasks.length !== taskCountBeforeCleanup;
 
   applyTheme(state.settings.theme, false);
   applyBackgroundImage(state.settings.backgroundImageUrl);
   syncTimeOverrideControls();
 
-  const storedCalendar = stored.calendar || {};
-  const hasPersistedCalendarDay = Object.prototype.hasOwnProperty.call(storedCalendar, 'visibleStartDay');
   calendarDay = localDayKey();
-  const savedVisibleEnd = storedCalendar.visibleEndDay === calendarDay && Number.isInteger(storedCalendar.visibleEnd)
-    ? storedCalendar.visibleEnd
-    : 1440;
-  state.calendar = { ...clone(DEFAULT_STATE.calendar), visibleStart: defaultCalendarStart(state.tasks), visibleEnd: savedVisibleEnd, visibleStartUserSet: false };
+  state.calendar = { ...clone(DEFAULT_STATE.calendar), visibleStart: defaultCalendarStart(state.tasks), visibleStartUserSet: false };
 
   activeNoteId = state.notes[0]?.id || null;
 
@@ -167,8 +160,7 @@ async function loadState() {
     lastSavedJson[key] = JSON.stringify(state[key]);
   }
 
-  if (removedPreviousDayTasks) await saveSlice('tasks');
-  if (hasPersistedCalendarDay) await saveSlice('calendar');
+  if (removedInvalidCalendarTasks) await saveSlice('tasks');
 
   if (taskBeingEdited) {
     const updated = state.tasks.find(t => t.id === taskBeingEdited.id);
@@ -610,21 +602,7 @@ function applyTypingShortcut(editor) {
   if (match[1] === '# ') document.execCommand('formatBlock', false, 'h1'); else document.execCommand(match[1][0] === '1' ? 'insertOrderedList' : 'insertUnorderedList');
 }
 
-function dayBounds() { const start = currentDate(); start.setHours(0, 0, 0, 0); return { start, end: new Date(start.getTime() + 86400000) }; }
-function shouldRemovePreviousDayTask(task, today = currentDate()) {
-  const start = new Date(task.start);
-  if (!isValidDate(start)) return false;
-  const todayStart = new Date(today);
-  todayStart.setHours(0, 0, 0, 0);
-  if (start >= todayStart) return false;
-
-  const status = String(task.status || '').toLowerCase().replaceAll('_', '-');
-  if (status === 'completed') return true;
-  if (task.delayed || ['active', 'extended', 'paused', 'running', 'in-progress'].includes(status)) return false;
-
-  const end = new Date(task.end);
-  return !isValidDate(end) || end < todayStart;
-}
+function dayBounds() { const start = currentDate(); start.setHours(0, 0, 0, 0); const end = new Date(start); end.setDate(end.getDate() + 1); return { start, end }; }
 function delayedAnchors(tasks = []) {
   const anchors = new Map();
   const delayed = tasks
@@ -746,17 +724,14 @@ function setCompletedTaskEnd(task, end) {
   if (Array.isArray(task.actualBreaks)) task.actualBreaks = clipIntervals(task.actualBreaks);
 }
 function renderTasks() {
-  const taskCountBeforeCleanup = state.tasks.length; state.tasks = state.tasks.filter(task => !shouldRemovePreviousDayTask(task)); if (state.tasks.length !== taskCountBeforeCleanup) saveTasks('Previous-day tasks removed');
   const todayKey = localDayKey();
   if (calendarDay !== todayKey) {
     state.calendar.visibleStart = defaultCalendarStart(state.tasks);
-    state.calendar.visibleEnd = 1440;
-    state.calendar.visibleEndDay = todayKey;
     state.calendar.visibleStartUserSet = false;
     calendarDay = todayKey;
     saveCalendar('Calendar start updated');
   }
-  syncExtendedTasks(); const calendar = $('#day-calendar'); const existingBody = calendar.querySelector('.calendar-day-body'); if (existingBody) calendarScrollTop = existingBody.scrollTop; calendar.replaceChildren(); renderTaskColorChart(); const day = dayBounds(); const configuredStart = state.calendar.visibleStartUserSet ? state.calendar.visibleStart : defaultCalendarStart(state.tasks); const startMinutes = Math.max(0, Math.min(1439, configuredStart)); const configuredEnd = Number.isInteger(state.calendar.visibleEnd) ? state.calendar.visibleEnd : 1440; const endMinutes = Math.max(startMinutes + 60, configuredEnd); const range = endMinutes - startMinutes;
+  syncExtendedTasks(); const calendar = $('#day-calendar'); const existingBody = calendar.querySelector('.calendar-day-body'); if (existingBody) calendarScrollTop = existingBody.scrollTop; calendar.replaceChildren(); renderTaskColorChart(); const day = dayBounds(); const configuredStart = state.calendar.visibleStartUserSet ? state.calendar.visibleStart : defaultCalendarStart(state.tasks); const startMinutes = Math.max(0, Math.min(1439, configuredStart)); const endMinutes = 1440; const range = endMinutes - startMinutes;
   const header = document.createElement('div'); header.className = 'calendar-day-header';
   const dayLabel = document.createElement('strong'); dayLabel.textContent = day.start.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
   header.append(dayLabel, createVisibleTimeEditor(startMinutes)); calendar.appendChild(header);
@@ -774,55 +749,11 @@ function renderTasks() {
   state.tasks.filter(task => isValidDate(task.start) && isValidDate(task.end) && sameLocalDay(new Date(task.start), new Date(task.end)) && sameLocalDay(new Date(task.start), day.start) && new Date(task.start) < day.end && taskSlot(task).end > day.start.getTime() + startMinutes * 60000 && taskSlot(task).start < day.start.getTime() + endMinutes * 60000).forEach(task => renderTaskEvent(events, task, day.start, startMinutes, endMinutes, delayedSlots.get(task.id)));
   const marker = document.createElement('b'); marker.className = 'current-time-marker'; marker.style.top = `${calendarMinuteOffset((now() - day.start.getTime()) / 60000, startMinutes)}px`;
   timeline.append(axis, grid, events, marker);
-  const timeControls = document.createElement('div');
-  timeControls.className = 'calendar-time-controls';
-  const addTime = document.createElement('button');
-  addTime.type = 'button';
-  addTime.className = 'calendar-time-button';
-  addTime.textContent = '+';
-  addTime.title = 'Add one hour';
-  addTime.setAttribute('aria-label', 'Add one hour to the calendar');
-  addTime.addEventListener('click', () => {
-    state.calendar.visibleEnd = endMinutes + 60;
-    state.calendar.visibleEndDay = todayKey;
-    calendarScrollToBottom = true;
-    saveCalendar();
-    renderTasks();
-  });
-  const removeTime = document.createElement('button');
-  removeTime.type = 'button';
-  removeTime.className = 'calendar-time-button';
-  removeTime.textContent = '−';
-  removeTime.title = 'Remove one hour';
-  removeTime.setAttribute('aria-label', 'Remove one hour from the calendar');
-  removeTime.disabled = endMinutes - startMinutes <= 60;
-  removeTime.addEventListener('click', () => {
-    const nextEnd = removeCalendarHour(endMinutes, startMinutes);
-    if (nextEnd === endMinutes) return;
-    state.calendar.visibleEnd = nextEnd;
-    state.calendar.visibleEndDay = todayKey;
-    calendarScrollToBottom = true;
-    saveCalendar();
-    renderTasks();
-  });
-  timeControls.append(addTime, removeTime);
+
   body.appendChild(timeline);
-  const footer = document.createElement('div');
-  footer.className = 'calendar-day-footer';
-  const footerLabel = document.createElement('span');
-  footerLabel.className = 'calendar-footer-label';
-  footerLabel.textContent = 'Visible hours';
-  footer.append(footerLabel, timeControls);
-  calendar.append(body, footer);
-  const updateCalendarDate = () => {
-    calendarScrollTop = body.scrollTop;
-    const visibleDate = calendarDateAtScroll(day.start, startMinutes, body.scrollTop);
-    dayLabel.textContent = visibleDate.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
-  };
-  body.scrollTop = calendarScrollToBottom ? body.scrollHeight : calendarScrollTop;
-  calendarScrollToBottom = false;
-  updateCalendarDate();
-  body.addEventListener('scroll', updateCalendarDate);
+  calendar.appendChild(body);
+  body.scrollTop = calendarScrollTop;
+  body.addEventListener('scroll', () => { calendarScrollTop = body.scrollTop; });
 }
 function renderTaskColorChart() {
   const chart = $('#task-color-chart');
@@ -968,21 +899,26 @@ function updateTimeOverrideBounds() {
 function formatElapsedDuration(value) { const minutes = Math.round(value / 60000); const hours = Math.floor(minutes / 60); const remainder = minutes % 60; if (!hours) return `${remainder}m`; if (!remainder) return `${hours}h`; return `${hours}h ${remainder}m`; }
 function calendarMinuteOffset(minute, visibleStart) { return Math.max(0, minute - visibleStart) * CALENDAR_PIXELS_PER_MINUTE; }
 function calendarAxisLabel(minute, visibleEnd) {
-  if (minute === visibleEnd) return visibleEnd === 1440 ? '11:59 PM' : formatMinutes((minute - 1) % 1440);
-  return formatMinutes(minute % 1440);
-}
-function calendarDateAtScroll(dayStart, visibleStart, scrollTop) {
-  const date = new Date(dayStart);
-  const visibleMinute = visibleStart + scrollTop / CALENDAR_PIXELS_PER_MINUTE;
-  date.setDate(date.getDate() + Math.floor(visibleMinute / 1440));
-  return date;
-}
-function removeCalendarHour(visibleEnd, visibleStart) {
-  const start = Number.isInteger(visibleStart) ? visibleStart : 0;
-  const end = Number.isInteger(visibleEnd) ? visibleEnd : start + 60;
-  return Math.max(start + 60, end - 60);
+  if (minute === visibleEnd && visibleEnd === 1440) return '11:59 PM';
+  return formatMinutes(Math.min(minute, 1439));
 }
 function sameLocalDay(first, second) { return first.getFullYear() === second.getFullYear() && first.getMonth() === second.getMonth() && first.getDate() === second.getDate(); }
+function isSingleDayTask(task) {
+  const start = new Date(task?.start);
+  const end = new Date(task?.end);
+  if (!isValidDate(start) || !isValidDate(end) || end <= start || !sameLocalDay(start, end)) return false;
+  for (const value of [task.actualEnd, task.completedAt, task.pausedAt, task.originalStart, task.originalEnd].filter(Boolean)) {
+    const date = new Date(value);
+    if (!isValidDate(date) || !sameLocalDay(start, date)) return false;
+  }
+  const intervals = [...(Array.isArray(task.breaks) ? task.breaks : []), ...(Array.isArray(task.actualBreaks) ? task.actualBreaks : [])];
+  for (const interval of intervals) {
+    const breakStart = new Date(interval?.start);
+    const breakEnd = new Date(interval?.end);
+    if (!isValidDate(breakStart) || !isValidDate(breakEnd) || breakEnd <= breakStart || !sameLocalDay(start, breakStart) || !sameLocalDay(start, breakEnd)) return false;
+  }
+  return true;
+}
 function createVisibleTimeEditor(startMinutes) {
   const editor = document.createElement('div');
   editor.className = 'visible-time-editor';
@@ -998,8 +934,6 @@ function createVisibleTimeEditor(startMinutes) {
       return;
     }
     state.calendar.visibleStart = nextStart;
-    state.calendar.visibleEnd = Math.max(1440, nextStart + 60);
-    state.calendar.visibleEndDay = calendarDay;
     state.calendar.visibleStartUserSet = true;
     saveCalendar();
     renderTasks();
@@ -1061,6 +995,10 @@ function syncExtendedTasks(source = state) {
     const extensionEnd = current; const base = new Date(extended.end).getTime();
     source.tasks.filter(task => task.id !== extended.id && task.status !== 'completed' && !task.delayed && new Date(task.start).getTime() >= base).forEach(task => {
       const duration = new Date(task.end).getTime() - new Date(task.start).getTime(); const desiredStart = new Date(task.originalStart || task.start).getTime() + Math.max(0, extensionEnd - base);
+      const baseStart = new Date(task.originalStart || task.start);
+      const shiftedStart = new Date(desiredStart);
+      const shiftedEnd = new Date(desiredStart + duration);
+      if (!sameLocalDay(baseStart, shiftedStart) || !sameLocalDay(shiftedStart, shiftedEnd)) return;
       if (new Date(task.start).getTime() !== desiredStart) { task.originalStart = task.originalStart || task.start; task.originalEnd = task.originalEnd || task.end; task.start = new Date(desiredStart).toISOString(); task.end = new Date(desiredStart + duration).toISOString(); changed = true; }
     });
   });
@@ -1521,7 +1459,7 @@ function setupTaskColorPicker() {
   });
   syncTaskColorPicker();
 }
-function formatMinutes(minutes) { const dayOffset = Math.floor(minutes / 1440); const value = minutes % 1440; const hour = Math.floor(value / 60); const minute = value % 60; const suffix = hour >= 12 ? 'PM' : 'AM'; return `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${suffix}${dayOffset ? ` (+${dayOffset}d)` : ''}`; }
+function formatMinutes(minutes) { const value = Math.max(0, Math.min(1439, minutes)); const hour = Math.floor(value / 60); const minute = value % 60; const suffix = hour >= 12 ? 'PM' : 'AM'; return `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${suffix}`; }
 function formatDate(date) { return date.toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }); }
 function formatClock(date) { return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
 function isValidDate(value) { const date = value instanceof Date ? value : new Date(value); return !Number.isNaN(date.getTime()); }
@@ -1824,7 +1762,7 @@ function wireImportExport() {
 }
 function downloadJson(name, data) { const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })); link.download = name; link.click(); URL.revokeObjectURL(link.href); }
 async function readJson(event) { const file = event.target.files[0]; event.target.value = ''; if (!file) return null; try { return JSON.parse(await file.text()); } catch { setStatus('Import failed: choose a valid JSON file.'); return null; } }
-async function importJson(event) { const imported = await readJson(event); if (!imported || typeof imported !== 'object') return; state = { ...state, ...imported, settings: { ...state.settings, ...(imported.settings || {}) } }; applyTheme(state.settings.theme); applyBackgroundImage(state.settings.backgroundImageUrl); await saveState('Backup imported'); renderAll(); }
+async function importJson(event) { const imported = await readJson(event); if (!imported || typeof imported !== 'object') return; if (Array.isArray(imported.tasks) && imported.tasks.some(task => !isSingleDayTask(task))) return setStatus('Import failed: calendar tasks must start and end on the same day.'); state = { ...state, ...imported, settings: { ...state.settings, ...(imported.settings || {}) } }; applyTheme(state.settings.theme); applyBackgroundImage(state.settings.backgroundImageUrl); await saveState('Backup imported'); renderAll(); }
 async function importCategory(event, category) {
   const imported = await readJson(event);
   if (!imported) return;
@@ -1845,6 +1783,7 @@ async function importCategory(event, category) {
     } else return setStatus('Import failed: no notes data found.');
   } else if (category === 'tasks') {
     if (Array.isArray(imported.tasks)) {
+      if (imported.tasks.some(task => !isSingleDayTask(task))) return setStatus('Import failed: calendar tasks must start and end on the same day.');
       state.tasks = imported.tasks;
       await saveTasks('Tasks imported');
     } else return setStatus('Import failed: no tasks data found.');
@@ -2100,5 +2039,5 @@ if (typeof document !== 'undefined') {
   });
 } else if (typeof module !== 'undefined' && module.exports) {
   // Node test entry point: expose the pure scheduling helpers without starting the UI.
-  module.exports = { delayedAnchors, syncExtendedTasks, taskElapsedWindow, taskCreationStatus, effectiveNow, taskActivityForDay, mergeTaskDurations, randomStandardColor, previousTaskColor, newTaskColorForTitle, taskBreaks, taskBreakEntries, taskDisplayEnd, taskEditorEnd, taskEditorSavedEnd, splitElapsedBreaks, removeLoggedBreaks, setCompletedTaskEnd, breakAmPmDefaults, parseTimeOnDate, normalizeClockInput, shortestEndPeriod, formatDuration, formatElapsedDuration, calendarAxisLabel, calendarDateAtScroll, removeCalendarHour, shouldRemovePreviousDayTask };
+  module.exports = { delayedAnchors, syncExtendedTasks, taskElapsedWindow, taskCreationStatus, effectiveNow, taskActivityForDay, mergeTaskDurations, randomStandardColor, previousTaskColor, newTaskColorForTitle, taskBreaks, taskBreakEntries, taskDisplayEnd, taskEditorEnd, taskEditorSavedEnd, splitElapsedBreaks, removeLoggedBreaks, setCompletedTaskEnd, breakAmPmDefaults, parseTimeOnDate, normalizeClockInput, shortestEndPeriod, formatDuration, formatElapsedDuration, calendarAxisLabel, isSingleDayTask };
 }
