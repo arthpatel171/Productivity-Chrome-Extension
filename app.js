@@ -72,7 +72,7 @@ const DEFAULT_STATE = {
 };
 
 let activeNoteId;
-let activeEditor;
+let editorSelection = null;
 let stopwatchInterval;
 let countdownInterval;
 let calendarInterval;
@@ -147,13 +147,34 @@ async function loadState() {
   activeNoteId = state.notes[0]?.id || null;
 
   for (const key of STORAGE_KEYS) {
-    lastSavedJson[key] = JSON.stringify(state[key]);
+    lastSavedJson[key] = stableJson(state[key]);
   }
 
   if (removedInvalidCalendarTasks) await saveSlice('tasks');
 
   renderAll();
   startClockLoops();
+}
+
+// Chrome returns stored objects with sorted keys, so saved values are compared that way.
+function stableJson(value) {
+  return JSON.stringify(value, (key, item) => item && typeof item === 'object' && !Array.isArray(item)
+    ? Object.fromEntries(Object.keys(item).sort().map(name => [name, item[name]]))
+    : item);
+}
+// Values this tab saved recently. Their change events can arrive after a newer save.
+const recentWrites = new Set();
+function isOwnWrite(key, json) {
+  return json === lastSavedJson[key] || recentWrites.has(`${key}:${json}`);
+}
+// Applies outside changes to the existing note objects, which open editors hold on to.
+function mergeById(current, incoming) {
+  return incoming.map(item => {
+    const existing = current.find(other => other.id === item.id);
+    if (!existing) return item;
+    const blocks = item.blocks && mergeById(existing.blocks || [], item.blocks);
+    return Object.assign(existing, item, blocks && { blocks });
+  });
 }
 
 const NOTES_SAVE_DELAY = 400;
@@ -172,9 +193,11 @@ async function saveSlices(keys, message) {
   const previousJson = {};
   for (const key of keys) {
     previousJson[key] = lastSavedJson[key];
-    lastSavedJson[key] = JSON.stringify(state[key]);
+    lastSavedJson[key] = stableJson(state[key]);
     payload[key] = state[key];
   }
+  const writes = keys.map(key => `${key}:${lastSavedJson[key]}`);
+  writes.forEach(write => recentWrites.add(write));
   try {
     await chrome.storage.local.set(payload);
   } catch (error) {
@@ -182,6 +205,8 @@ async function saveSlices(keys, message) {
     Object.assign(lastSavedJson, previousJson);
     setStatus('Save failed: your latest changes are not stored. Export a backup to keep them.');
     return;
+  } finally {
+    setTimeout(() => writes.forEach(write => recentWrites.delete(write)), 1000);
   }
   if (message) setStatus(message);
 }
@@ -366,7 +391,7 @@ function createBlock(note, block, index, blockList) {
   const toolbar = document.createElement('div'); toolbar.className = 'editor-toolbar';
   const blockTitle = document.createElement('input'); blockTitle.className = 'block-title'; blockTitle.value = block.title || 'Text box'; blockTitle.setAttribute('aria-label', 'Text box title'); blockTitle.addEventListener('input', () => { block.title = blockTitle.value; queueNotesSave(); });
   const fontFamily = document.createElement('select'); fontFamily.className = 'font-family'; fontFamily.setAttribute('aria-label', 'Font family'); populateFonts(fontFamily, block);
-  fontFamily.addEventListener('change', () => { rememberFont(fontFamily.value); applyCommand('fontName', fontFamily.value); block.fontFamily = fontFamily.value; editor.style.fontFamily = fontFamily.value; saveSlices(['notes', 'settings']); });
+  fontFamily.addEventListener('change', () => { rememberFont(fontFamily.value); if (!applyCommand('fontName', fontFamily.value, block)) { block.fontFamily = fontFamily.value; editor.style.fontFamily = fontFamily.value; } saveSlices(['notes', 'settings']); });
   const fontSize = document.createElement('input'); fontSize.className = 'font-size-input'; fontSize.type = 'number'; fontSize.min = '1'; fontSize.max = '200'; fontSize.step = '1'; fontSize.value = block.fontSize || 18; fontSize.setAttribute('aria-label', 'Font size in pixels'); fontSize.title = 'Font size in pixels';
   const decreaseFontSize = button('−', 'format-button font-size-button'); decreaseFontSize.title = 'Decrease font size'; decreaseFontSize.setAttribute('aria-label', 'Decrease font size');
   const increaseFontSize = button('+', 'format-button font-size-button'); increaseFontSize.title = 'Increase font size'; increaseFontSize.setAttribute('aria-label', 'Increase font size');
@@ -381,7 +406,6 @@ function createBlock(note, block, index, blockList) {
   toolbar.append(blockTitle, formatButton('B', 'Bold', 'bold'), formatButton('I', 'Italic', 'italic'), formatButton('U', 'Underline', 'underline'), formatButton('•', 'Bulleted list', 'insertUnorderedList'), formatButton('1.', 'Numbered list', 'insertOrderedList'), fontFamily, decreaseFontSize, fontSize, increaseFontSize, color, highlight, collapse, remove);
   const editor = document.createElement('div'); editor.className = 'wysiwyg'; editor.contentEditable = 'true'; editor.innerHTML = block.html || ''; editor.dataset.placeholder = 'Start typing...'; editor.style.fontFamily = block.fontFamily || 'Arial, sans-serif'; editor.style.fontSize = `${block.fontSize || 18}px`; editor.style.minHeight = `${block.height || 180}px`;
   prepareEditorImages(editor, block);
-  editor.addEventListener('focus', () => { activeEditor = editor; });
   editor.addEventListener('keyup', () => syncToolbar(editor, fontFamily, fontSize)); editor.addEventListener('mouseup', () => syncToolbar(editor, fontFamily, fontSize));
   editor.addEventListener('paste', event => handleEditorPaste(event, editor, block));
   editor.addEventListener('click', event => {
@@ -398,8 +422,8 @@ function createBlock(note, block, index, blockList) {
       saveNotes();
     }
   });
-  editor.addEventListener('input', () => { applyTypingShortcut(editor); block.html = editorHtml(editor); block.fontFamily = window.getComputedStyle(editor).fontFamily || block.fontFamily; block.height = editor.scrollHeight; block.customColors = (block.customColors || []).filter(colorValue => block.html.toLowerCase().includes(colorValue.toLowerCase())); queueNotesSave(); });
-  editor.addEventListener('blur', () => { block.html = editorHtml(editor); activeEditor = null; saveNotes(); });
+  editor.addEventListener('input', () => { applyTypingShortcut(editor); convertFontSizes(editor); block.html = editorHtml(editor); block.fontFamily = window.getComputedStyle(editor).fontFamily || block.fontFamily; block.height = editor.scrollHeight; block.customColors = (block.customColors || []).filter(colorValue => block.html.toLowerCase().includes(colorValue.toLowerCase())); queueNotesSave(); });
+  editor.addEventListener('blur', () => { block.html = editorHtml(editor); saveNotes(); });
   if (block.collapsed) editor.hidden = true; article.append(toolbar, editor); wrapper.append(drag, article); enableBlockDragging(note, block, wrapper, drag, blockList); return wrapper;
 }
 function prepareEditorImages(editor, block) {
@@ -561,24 +585,68 @@ function fontEntries(block) {
 }
 function populateFonts(select, block) { select.replaceChildren(); fontEntries(block).forEach(([label, value], index) => { const option = new Option(label, value); option.style.fontFamily = value; option.selected = value === (block.fontFamily || 'Arial, sans-serif'); if (index === 0 && state.settings.recentFonts?.length) option.textContent = `Recently used: ${label}`; select.appendChild(option); }); }
 function rememberFont(value) { state.settings.recentFonts = [value, ...(state.settings.recentFonts || []).filter(item => item !== value)].slice(0, 8); }
-function applyCommand(command, value = null) { if (!activeEditor) return; activeEditor.focus(); document.execCommand(command, false, value); activeEditor.dispatchEvent(new Event('input')); }
+// Toolbar menus and number fields take focus from the editor, so remember its selection.
+function rememberEditorSelection() {
+  const selection = window.getSelection();
+  if (!selection.rangeCount) return;
+  const node = selection.anchorNode;
+  const editor = (node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement)?.closest('.wysiwyg');
+  if (!editor) return;
+  const range = selection.getRangeAt(0).cloneRange();
+  // Styles chosen at a caret wait here until text is typed or the caret moves.
+  const pending = editorSelection?.editor === editor && sameRange(editorSelection.range, range) ? editorSelection.pending : {};
+  editorSelection = { editor, range, pending };
+}
+function sameRange(first, second) {
+  return first.startContainer === second.startContainer && first.startOffset === second.startOffset &&
+    first.endContainer === second.endContainer && first.endOffset === second.endOffset;
+}
+// Returns the editor with its selection restored, or null when there is no text to format.
+// A block limits this to that block's own editor.
+function restoreEditorSelection(block = null) {
+  const { editor, range, pending } = editorSelection || {};
+  if (!editor?.isConnected || !editor.contains(range.commonAncestorContainer)) return null;
+  if (block && (editor.closest('.editor-wrapper').dataset.blockId !== block.id || !editor.textContent.trim())) return null;
+  editor.focus();
+  const selection = window.getSelection();
+  // Replacing an unchanged selection would drop formatting chosen for the next typed text.
+  if (!selection.rangeCount || !sameRange(selection.getRangeAt(0), range)) {
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+  // Leaving the editor drops styles chosen at a caret, so choose them again.
+  if (range.collapsed) Object.entries(pending).forEach(([command, value]) => document.execCommand(command, false, value));
+  return editor;
+}
+function applyCommand(command, value = null, block = null) {
+  const editor = restoreEditorSelection(block);
+  if (!editor) return false;
+  if (value !== null) editorSelection.pending[command] = value;
+  document.execCommand(command, false, value);
+  editor.dispatchEvent(new Event('input'));
+  return true;
+}
+// The browser command only knows sizes 1-7, so size 7 marks text to convert to pixels.
+function convertFontSizes(editor) {
+  if (!editor.dataset.fontSize) return;
+  editor.querySelectorAll('font[size="7"]').forEach(item => { item.removeAttribute('size'); item.style.fontSize = `${editor.dataset.fontSize}px`; });
+}
 function setFontSize(block, input) {
   const value = Math.max(1, Math.min(200, Number.parseInt(input.value, 10) || block.fontSize || 18));
   input.value = value;
+  const editor = input.closest('.editor-card').querySelector('.wysiwyg');
+  editor.dataset.fontSize = value;
+  if (applyCommand('fontSize', '7', block)) return;
   block.fontSize = value;
-  if (!activeEditor) return saveNotes();
-  activeEditor.focus();
-  document.execCommand('fontSize', false, '7');
-  activeEditor.querySelectorAll('font[size="7"]').forEach(item => { item.removeAttribute('size'); item.style.fontSize = `${value}px`; });
-  activeEditor.style.fontSize = `${value}px`;
-  activeEditor.dispatchEvent(new Event('input'));
+  editor.style.fontSize = `${value}px`;
+  saveNotes();
 }
 function changeFontSize(block, input, delta) {
   input.value = Math.max(1, Math.min(200, (Number.parseInt(input.value, 10) || block.fontSize || 18) + delta));
   setFontSize(block, input);
 }
 function formatButton(label, title, command) { const item = button(label, 'format-button'); item.title = title; item.setAttribute('aria-label', title); item.addEventListener('mousedown', event => event.preventDefault()); item.addEventListener('click', () => applyCommand(command)); return item; }
-function colorPicker(block, title, command, fallback = null) { const input = document.createElement('input'); input.type = 'color'; input.title = title; input.setAttribute('aria-label', title); input.value = fallback || block.color || state.settings.textColor; input.addEventListener('input', () => { block.color = input.value; block.customColors = [...new Set([...(block.customColors || []), input.value])]; applyCommand(command, input.value); queueNotesSave(); }); return input; }
+function colorPicker(block, title, command, fallback = null) { const input = document.createElement('input'); input.type = 'color'; input.title = title; input.setAttribute('aria-label', title); input.value = fallback || block.color || state.settings.textColor; input.addEventListener('change', () => { block.color = input.value; block.customColors = [...new Set([...(block.customColors || []), input.value])]; applyCommand(command, input.value, block); queueNotesSave(); }); return input; }
 function syncToolbar(editor, select, sizeInput) {
   const family = document.queryCommandValue('fontName');
   const option = [...select.options].find(item => item.value.toLowerCase().replaceAll('"', '') === family.toLowerCase().replaceAll('"', ''));
@@ -1913,8 +1981,8 @@ function handleStorageChanges(changes) {
 
   if (changes.settings?.newValue) {
     const newSettings = changes.settings.newValue;
-    const newJson = JSON.stringify(newSettings);
-    if (newJson !== lastSavedJson.settings) {
+    const newJson = stableJson(newSettings);
+    if (!isOwnWrite('settings', newJson)) {
       lastSavedJson.settings = newJson;
       state.settings = {
         ...clone(DEFAULT_STATE.settings),
@@ -1930,8 +1998,8 @@ function handleStorageChanges(changes) {
 
   if (changes.calendar?.newValue) {
     const newCalendar = changes.calendar.newValue;
-    const newJson = JSON.stringify(newCalendar);
-    if (newJson !== lastSavedJson.calendar) {
+    const newJson = stableJson(newCalendar);
+    if (!isOwnWrite('calendar', newJson)) {
       lastSavedJson.calendar = newJson;
       state.calendar = { ...clone(DEFAULT_STATE.calendar), ...newCalendar };
       renderTasks();
@@ -1940,8 +2008,8 @@ function handleStorageChanges(changes) {
 
   if (changes.stopwatch?.newValue) {
     const newStopwatch = changes.stopwatch.newValue;
-    const newJson = JSON.stringify(newStopwatch);
-    if (newJson !== lastSavedJson.stopwatch) {
+    const newJson = stableJson(newStopwatch);
+    if (!isOwnWrite('stopwatch', newJson)) {
       lastSavedJson.stopwatch = newJson;
       state.stopwatch = newStopwatch;
       updateStopwatch();
@@ -1951,8 +2019,8 @@ function handleStorageChanges(changes) {
 
   if (changes.countdown?.newValue) {
     const newCountdown = changes.countdown.newValue;
-    const newJson = JSON.stringify(newCountdown);
-    if (newJson !== lastSavedJson.countdown) {
+    const newJson = stableJson(newCountdown);
+    if (!isOwnWrite('countdown', newJson)) {
       lastSavedJson.countdown = newJson;
       state.countdown = newCountdown;
       updateCountdown();
@@ -1961,8 +2029,8 @@ function handleStorageChanges(changes) {
 
   if (changes.tasks?.newValue) {
     const newTasks = changes.tasks.newValue;
-    const newJson = JSON.stringify(newTasks);
-    if (newJson !== lastSavedJson.tasks) {
+    const newJson = stableJson(newTasks);
+    if (!isOwnWrite('tasks', newJson)) {
       lastSavedJson.tasks = newJson;
       state.tasks = Array.isArray(newTasks) ? newTasks : [];
       if (taskBeingEdited) {
@@ -1982,12 +2050,12 @@ function handleStorageChanges(changes) {
 
   if (changes.notes?.newValue) {
     const newNotes = changes.notes.newValue;
-    const newJson = JSON.stringify(newNotes);
+    const newJson = stableJson(newNotes);
     // Unsaved local typing is newer than this change and is about to be stored.
     if (resizingEditorImage || notesSaveTimer !== null) return;
-    if (newJson !== lastSavedJson.notes) {
+    if (!isOwnWrite('notes', newJson)) {
       lastSavedJson.notes = newJson;
-      state.notes = Array.isArray(newNotes) && newNotes.length ? newNotes : clone(DEFAULT_STATE.notes);
+      state.notes = Array.isArray(newNotes) && newNotes.length ? mergeById(state.notes, newNotes) : clone(DEFAULT_STATE.notes);
       if (!state.notes.some(n => n.id === activeNoteId)) {
         activeNoteId = state.notes[0]?.id || null;
       }
@@ -2000,6 +2068,7 @@ if (typeof document !== 'undefined') {
   wireEvents();
   loadState();
   chrome.storage.onChanged.addListener(handleStorageChanges);
+  document.addEventListener('selectionchange', rememberEditorSelection);
   // Storage events keep state current, so focus only refreshes time-based displays.
   // Reloading here would reset the open note and discard unsaved task edits.
   window.addEventListener('focus', () => {
@@ -2012,5 +2081,5 @@ if (typeof document !== 'undefined') {
   window.addEventListener('pagehide', flushNotesSave);
 } else if (typeof module !== 'undefined' && module.exports) {
   // Node test entry point: expose the pure scheduling helpers without starting the UI.
-  module.exports = { delayedAnchors, taskElapsedWindow, taskCreationStatus, taskActivityForDay, mergeTaskDurations, randomStandardColor, previousTaskColor, newTaskColorForTitle, taskBreaks, taskBreakEntries, taskDisplayEnd, taskEditorEnd, taskEditorSavedEnd, splitElapsedBreaks, removeLoggedBreaks, breakAmPmDefaults, parseTimeOnDate, normalizeClockInput, shortestEndPeriod, formatDuration, formatElapsedDuration, calendarAxisLabel };
+  module.exports = { stableJson, mergeById, delayedAnchors, taskElapsedWindow, taskCreationStatus, taskActivityForDay, mergeTaskDurations, randomStandardColor, previousTaskColor, newTaskColorForTitle, taskBreaks, taskBreakEntries, taskDisplayEnd, taskEditorEnd, taskEditorSavedEnd, splitElapsedBreaks, removeLoggedBreaks, breakAmPmDefaults, parseTimeOnDate, normalizeClockInput, shortestEndPeriod, formatDuration, formatElapsedDuration, calendarAxisLabel };
 }

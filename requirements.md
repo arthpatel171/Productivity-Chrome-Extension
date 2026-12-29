@@ -27,7 +27,9 @@ behavior that may differ from the current implementation.
 
 ## 2. Workspace shell and navigation
 
-The full workspace is opened from the browser popup and contains three tabs:
+The full workspace is opened from the browser popup or by clicking a task or break
+notification. If it is already open in any browser window, that window and tab are
+brought to the front instead of opening another. The workspace contains three tabs:
 
 1. **Calendar**
 2. **Notes**
@@ -129,6 +131,10 @@ Typing shortcuts are supported:
 - Recently used fonts are placed before the remaining font options without
   duplicates.
 - Choosing a font records it as recently used.
+- Font, font size, text color, and highlight color apply only to the selected
+  text. With a caret and no selection, they apply to text typed next.
+- If the text box is empty or has not been clicked into, font and font size set
+  the default for the whole text box.
 - Selecting text or placing the caret in formatted text attempts to synchronize
   the font selector with the browser's reported font name.
 - Font behavior depends on browser support for `document.execCommand` and
@@ -712,6 +718,8 @@ Import behavior:
   immediately when the editor loses focus or the workspace is hidden or closed.
 - If a workspace save fails, a status message says that the latest changes are
   not stored and suggests exporting a backup.
+- A tab's own saves are never treated as outside changes, and changes from another
+  tab do not disconnect open note editors from saved data.
 - Theme changes are applied when synchronized state changes.
 - Stopwatch and countdown displays update every second while the workspace is
   open.

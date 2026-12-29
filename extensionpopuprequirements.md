@@ -36,6 +36,8 @@ not use them as a recurring notification.
 - The popup provides Offline Workspace branding, a top-right
   **Take a Break**/**Finish Break** task control, a **Silent notifications**
   checkbox, and an **Open workspace** button.
+- **Open workspace** switches to the workspace tab if it is already open in any
+  browser window, and opens a new tab otherwise.
 - Checking **Silent notifications** suppresses browser notifications while
   timers, task alarms, and task scheduling continue to operate.
 - The popup shows the countdown status in `HH:MM:SS` format.

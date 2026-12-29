@@ -407,6 +407,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 async function handleMessage(message) {
+  if (message.type === 'OPEN_WORKSPACE') await openWorkspace();
   if (message.type === 'START_COUNTDOWN') {
     await chrome.alarms.clear(COUNTDOWN_ALARM);
     await chrome.alarms.create(COUNTDOWN_ALARM, { when: message.endsAt });
@@ -562,7 +563,22 @@ async function handleNotificationClick(notificationId) {
   const match = notificationId.match(/^offline-workspace-task-(start|end)-(.+)$/);
   const breakMatch = notificationId.match(/^offline-workspace-task-break-(start|end)-(.+)-(\d+)$/);
   if (!match && !breakMatch) return;
-  await chrome.tabs.create({ url: chrome.runtime.getURL('app.html') });
+  await openWorkspace();
+}
+
+// Switches to the open workspace tab in any browser window, or opens a new one.
+async function openWorkspace() {
+  const url = chrome.runtime.getURL('app.html');
+  // Chrome before version 116 cannot look up extension tabs without the tabs permission.
+  const contexts = await chrome.runtime.getContexts?.({ contextTypes: ['TAB'] }) || [];
+  const workspace = contexts.find(context => context.documentUrl?.startsWith(url));
+  if (!workspace) {
+    await chrome.tabs.create({ url });
+    return;
+  }
+  await chrome.tabs.update(workspace.tabId, { active: true });
+  const { state } = await chrome.windows.get(workspace.windowId);
+  await chrome.windows.update(workspace.windowId, state === 'minimized' ? { state: 'normal', focused: true } : { focused: true });
 }
 
 async function dismissCountdown() {

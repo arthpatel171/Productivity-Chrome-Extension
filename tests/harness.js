@@ -25,7 +25,7 @@ function createEnv(startMs) {
 
   const pendingStorageEvents = [];
   const listeners = { storage: [], alarm: [], button: [], clicked: [], installed: [], startup: [], message: [] };
-  const db = { data: {}, alarms: new Map(), notifications: new Map(), tabs: [] };
+  const db = { data: {}, alarms: new Map(), notifications: new Map(), tabs: [], contexts: [], focused: [] };
 
   const chrome = {
     storage: {
@@ -78,13 +78,19 @@ function createEnv(startMs) {
       onInstalled: { addListener(fn) { listeners.installed.push(fn); } },
       onStartup: { addListener(fn) { listeners.startup.push(fn); } },
       onMessage: { addListener(fn) { listeners.message.push(fn); } },
-      getURL: file => `chrome-extension://offline-workspace/${file}`
+      getURL: file => `chrome-extension://offline-workspace/${file}`,
+      async getContexts() { return clone(db.contexts); }
     },
     tabs: {
       async create(props) {
         db.tabs.push(props);
         return { id: db.tabs.length };
-      }
+      },
+      async update(tabId, props) { db.focused.push({ tabId, ...props }); }
+    },
+    windows: {
+      async get(windowId) { return { id: windowId, state: db.windowState }; },
+      async update(windowId, props) { db.focused.push({ windowId, ...props }); }
     }
   };
 
@@ -189,7 +195,9 @@ function createEnv(startMs) {
       if (responseChannelKeptOpen && !receivedResponse) throw new Error('message listener kept the channel open without responding');
       return response;
     },
-    tabsOpened: () => clone(db.tabs)
+    tabsOpened: () => clone(db.tabs),
+    setContexts(contexts, windowState = 'normal') { Object.assign(db, { contexts, windowState }); },
+    focused: () => clone(db.focused)
   };
 }
 

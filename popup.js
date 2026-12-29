@@ -50,7 +50,11 @@ $('#task-toggle').addEventListener('click', async () => {
   if (!task) return;
   await performTaskAction(task.id, taskStatus(task) === 'paused' ? 'resume' : 'pause', $('#task-toggle'));
 });
-$('#open-app').addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL('app.html') }));
+$('#open-app').addEventListener('click', async () => {
+  const response = await chrome.runtime.sendMessage({ type: 'OPEN_WORKSPACE' });
+  if (response?.ok) window.close();
+  else $('#popup-status').textContent = 'The workspace could not be opened.';
+});
 async function performTaskAction(taskId, action, control) {
   control.disabled = true;
   try {

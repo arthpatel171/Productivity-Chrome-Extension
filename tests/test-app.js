@@ -371,6 +371,19 @@ scenario('resolveOverlaps: extended task pushes later tasks and leaves delayed o
   assert.equal(state.tasks.find(t => t.id === 'b').start, backlogStart, 'delayed backlog keeps its own sliding slot, untouched by push-back');
 });
 
+scenario('Saved notes: key order is ignored and open editors keep their note objects', () => {
+  assert.equal(app.stableJson({ b: 1, a: [{ d: 1, c: 2 }] }), app.stableJson({ a: [{ c: 2, d: 1 }], b: 1 }));
+  assert.notEqual(app.stableJson({ a: [1, 2] }), app.stableJson({ a: [2, 1] }));
+  const block = { id: 'b', html: 'old' };
+  const note = { id: 'n', title: 'Old', blocks: [block] };
+  const merged = app.mergeById([note], [{ id: 'n', title: 'New', blocks: [{ id: 'x', html: '' }, { id: 'b', html: 'new' }] }]);
+  assert.equal(merged[0], note);
+  assert.equal(note.title, 'New');
+  assert.equal(note.blocks[1], block);
+  assert.equal(block.html, 'new');
+  assert.equal(note.blocks.length, 2);
+});
+
 scenario('taskDisplayEnd: paused task keeps its scheduled end and break overlay stops at now', () => {
   const nowMs = Date.now();
   const active = { status: 'active', start: iso(nowMs - HOUR), end: iso(nowMs + HOUR) };

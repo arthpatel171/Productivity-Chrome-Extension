@@ -775,6 +775,20 @@ scenario('Task start: a late start near midnight is cut at the end of the day, n
   assert.equal(env.task(task.id).end, isoAt(t0 + HOUR - 1));
 });
 
+scenario('Open workspace: switches to the open tab in any window, otherwise opens one', async () => {
+  const env = createEnv(baseTime());
+  env.setContexts([{ tabId: 3, windowId: 1, documentUrl: 'chrome-extension://offline-workspace/popup.html' }]);
+  assert.deepEqual(await env.send({ type: 'OPEN_WORKSPACE' }), { ok: true });
+  assert.equal(env.tabsOpened().length, 1, 'other extension pages do not count');
+  env.setContexts([{ tabId: 7, windowId: 2, documentUrl: 'chrome-extension://offline-workspace/app.html' }]);
+  await env.send({ type: 'OPEN_WORKSPACE' });
+  assert.equal(env.tabsOpened().length, 1, 'no second tab');
+  assert.deepEqual(env.focused(), [{ tabId: 7, active: true }, { windowId: 2, focused: true }]);
+  env.setContexts([{ tabId: 7, windowId: 2, documentUrl: 'chrome-extension://offline-workspace/app.html' }], 'minimized');
+  await env.send({ type: 'OPEN_WORKSPACE' });
+  assert.deepEqual(env.focused().at(-1), { windowId: 2, state: 'normal', focused: true }, 'a minimised window is restored');
+});
+
 scenario('Clicking a task alert body opens the workspace; clicking the timer alert dismisses it', async () => {
   const t0 = baseTime();
   const env = createEnv(t0);
