@@ -384,6 +384,18 @@ scenario('Saved notes: key order is ignored and open editors keep their note obj
   assert.equal(note.blocks.length, 2);
 });
 
+scenario('Import: accepts valid exports and rejects data that would break the workspace', () => {
+  const note = { id: 'n', title: 'Note', blocks: [{ id: 'b', html: '' }] };
+  const task = { id: 't', start: iso(startOfToday() + HOUR), end: iso(startOfToday() + 2 * HOUR) };
+  const stopwatch = { startedAt: null, elapsed: 0, laps: [] };
+  assert.equal(app.importError({ notes: [note], tasks: [task], stopwatch, countdown: { endsAt: null, remaining: 0 }, settings: {}, calendar: {} }), null);
+  for (const bad of [
+    { notes: [] }, { notes: [{ id: 'n' }] }, { notes: [null] }, { notes: 'x' }, { notes: [{ ...note, blocks: [{}] }] },
+    { tasks: {} }, { tasks: [{ ...task, id: undefined }] }, { tasks: [{ ...task, end: iso(startOfToday() + 30 * HOUR) }] },
+    { stopwatch: {} }, { stopwatch: { ...stopwatch, laps: [null] } }, { countdown: { endsAt: 'soon' } }, { settings: [] }
+  ]) assert.match(app.importError(bad) || '', /./, JSON.stringify(bad));
+});
+
 scenario('taskDisplayEnd: paused task keeps its scheduled end and break overlay stops at now', () => {
   const nowMs = Date.now();
   const active = { status: 'active', start: iso(nowMs - HOUR), end: iso(nowMs + HOUR) };

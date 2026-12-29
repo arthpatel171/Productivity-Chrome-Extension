@@ -38,7 +38,6 @@ data changes.
 - If the workspace is open in any browser window, its tab is selected and its window
   is brought to the front. A minimized window is restored.
 - Otherwise, the workspace opens in a new tab.
-- Browsers older than version 116 always open a new tab.
 
 ## 5. Status
 

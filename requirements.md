@@ -23,7 +23,8 @@ companion documents cover the other surfaces:
 
 ## 2. Platform
 
-- The extension uses Manifest V3 and supports desktop Chrome and Edge.
+- The extension uses Manifest V3 and supports desktop Chrome and Edge, version 116
+  or newer.
 - It consists of:
   - `app.html`, `app.js`, and `styles.css`: the workspace
   - `popup.html` and `popup.js`: the toolbar popup
@@ -235,7 +236,9 @@ at 4:20–4:30 PM. The user starts painting on time and takes a break at 3:45 PM
   timers.
 - Importing replaces the matching notes, tasks, or timers. Settings are merged with current
   settings.
-- Invalid JSON is rejected, as are schedules with a task that crosses midnight.
+- Invalid JSON and damaged or incomplete data are rejected without changing anything, as
+  are schedules with a task that crosses midnight.
+- Imports never change the manual time override.
 - Imported tasks from earlier days are removed by the midnight-reset rules.
 
 ## 10. Storage and synchronization

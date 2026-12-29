@@ -1779,41 +1779,40 @@ function wireEvents() {
 }
 function wireImportExport() {
   $('#export-all').addEventListener('click', () => downloadJson('offline-workspace-backup.json', state)); $('#export-notes').addEventListener('click', () => downloadJson('notes.json', { notes: state.notes })); $('#export-tasks').addEventListener('click', () => downloadJson('schedules.json', { tasks: state.tasks })); $('#export-settings').addEventListener('click', () => downloadJson('settings.json', { settings: state.settings })); $('#export-timers').addEventListener('click', () => downloadJson('timers.json', { stopwatch: state.stopwatch, countdown: state.countdown }));
-  $('#import-all').addEventListener('change', importJson); $('#import-notes').addEventListener('change', event => importCategory(event, 'notes')); $('#import-tasks').addEventListener('change', event => importCategory(event, 'tasks')); $('#import-settings').addEventListener('change', event => importCategory(event, 'settings')); $('#import-timers').addEventListener('change', event => importCategory(event, 'timers'));
+  const imports = { all: [STORAGE_KEYS, 'Backup'], notes: [['notes'], 'Notes'], tasks: [['tasks'], 'Schedules'], settings: [['settings'], 'Settings'], timers: [['stopwatch', 'countdown'], 'Timers'] };
+  Object.entries(imports).forEach(([name, [keys, label]]) => $(`#import-${name}`).addEventListener('change', event => importData(event, keys, label)));
 }
 function downloadJson(name, data) { const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })); link.download = name; link.click(); URL.revokeObjectURL(link.href); }
 async function readJson(event) { const file = event.target.files[0]; event.target.value = ''; if (!file) return null; try { return JSON.parse(await file.text()); } catch { setStatus('Import failed: choose a valid JSON file.'); return null; } }
-async function importJson(event) { const imported = await readJson(event); if (!imported || typeof imported !== 'object') return; if (Array.isArray(imported.tasks) && imported.tasks.some(task => !isSingleDayTask(task))) return setStatus('Import failed: calendar tasks must start and end on the same day.'); state = { ...state, ...imported, settings: { ...state.settings, ...(imported.settings || {}) } }; applyTheme(state.settings.theme); applyBackgroundImage(state.settings.backgroundImageUrl); await saveState('Backup imported'); renderAll(); }
-async function importCategory(event, category) {
+// Returns why imported data cannot be used, or null. Bad data would otherwise be saved
+// and could stop the workspace from opening.
+function importError(data) {
+  const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const hasIds = items => Array.isArray(items) && items.every(item => isObject(item) && typeof item.id === 'string' && item.id);
+  const isTime = value => value == null || Number.isFinite(value);
+  if ('notes' in data && !(hasIds(data.notes) && data.notes.length && data.notes.every(note => hasIds(note.blocks)))) return 'the notes data is not valid.';
+  if ('tasks' in data && !hasIds(data.tasks)) return 'the schedule data is not valid.';
+  if ('tasks' in data && !data.tasks.every(isSingleDayTask)) return 'calendar tasks must start and end on the same day.';
+  if ('stopwatch' in data && !(isObject(data.stopwatch) && Number.isFinite(data.stopwatch.elapsed) && isTime(data.stopwatch.startedAt) &&
+    Array.isArray(data.stopwatch.laps) && data.stopwatch.laps.every(isObject))) return 'the stopwatch data is not valid.';
+  if ('countdown' in data && !(isObject(data.countdown) && isTime(data.countdown.endsAt) && isTime(data.countdown.remaining))) return 'the countdown data is not valid.';
+  if (['settings', 'calendar'].some(key => key in data && !isObject(data[key]))) return 'the settings data is not valid.';
+  return null;
+}
+async function importData(event, keys, label) {
   const imported = await readJson(event);
   if (!imported) return;
-  if (category === 'settings') {
-    state.settings = { ...state.settings, ...(imported.settings || {}) };
-    applyTheme(state.settings.theme);
-    applyBackgroundImage(state.settings.backgroundImageUrl);
-    await saveSettings('Settings imported');
-  } else if (category === 'timers') {
-    state.stopwatch = imported.stopwatch || state.stopwatch;
-    state.countdown = imported.countdown || state.countdown;
-    await saveSlices(['stopwatch', 'countdown'], 'Timers imported');
-  } else if (category === 'notes') {
-    if (Array.isArray(imported.notes)) {
-      state.notes = imported.notes;
-      activeNoteId = state.notes[0]?.id || null;
-      await saveNotes('Notes imported');
-    } else return setStatus('Import failed: no notes data found.');
-  } else if (category === 'tasks') {
-    if (Array.isArray(imported.tasks)) {
-      if (imported.tasks.some(task => !isSingleDayTask(task))) return setStatus('Import failed: calendar tasks must start and end on the same day.');
-      state.tasks = imported.tasks;
-      await saveTasks('Tasks imported');
-    } else return setStatus('Import failed: no tasks data found.');
-  } else if (Array.isArray(imported[category])) {
-    state[category] = imported[category];
-    await saveSlice(category, `${category} imported`);
-  } else {
-    return setStatus(`Import failed: no ${category} data found.`);
-  }
+  const data = Object.fromEntries(keys.filter(key => imported[key] !== undefined).map(key => [key, imported[key]]));
+  if (!Object.keys(data).length) return setStatus(`Import failed: no ${label.toLowerCase()} data found.`);
+  const error = importError(data);
+  if (error) return setStatus(`Import failed: ${error}`);
+  // The manual clock is a hidden development control, so a file must not turn it on.
+  if (data.settings) data.settings = { ...state.settings, ...data.settings, timeOverride: state.settings.timeOverride };
+  Object.assign(state, data);
+  if (data.notes) activeNoteId = state.notes[0].id;
+  applyTheme(state.settings.theme);
+  applyBackgroundImage(state.settings.backgroundImageUrl);
+  await saveSlices(Object.keys(data), `${label} imported`);
   renderAll();
 }
 
@@ -2074,5 +2073,5 @@ if (typeof document !== 'undefined') {
   window.addEventListener('pagehide', flushNotesSave);
 } else if (typeof module !== 'undefined' && module.exports) {
   // Node test entry point: expose the pure scheduling helpers without starting the UI.
-  module.exports = { stableJson, mergeById, delayedAnchors, taskElapsedWindow, taskCreationStatus, taskActivityForDay, mergeTaskDurations, randomStandardColor, previousTaskColor, newTaskColorForTitle, taskBreaks, taskBreakEntries, taskDisplayEnd, taskEditorEnd, taskEditorSavedEnd, splitElapsedBreaks, removeLoggedBreaks, breakAmPmDefaults, parseTimeOnDate, normalizeClockInput, shortestEndPeriod, formatDuration, formatElapsedDuration, calendarAxisLabel };
+  module.exports = { importError, stableJson, mergeById, delayedAnchors, taskElapsedWindow, taskCreationStatus, taskActivityForDay, mergeTaskDurations, randomStandardColor, previousTaskColor, newTaskColorForTitle, taskBreaks, taskBreakEntries, taskDisplayEnd, taskEditorEnd, taskEditorSavedEnd, splitElapsedBreaks, removeLoggedBreaks, breakAmPmDefaults, parseTimeOnDate, normalizeClockInput, shortestEndPeriod, formatDuration, formatElapsedDuration, calendarAxisLabel };
 }

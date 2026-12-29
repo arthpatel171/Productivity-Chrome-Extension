@@ -570,8 +570,7 @@ async function handleNotificationClick(notificationId) {
 // Switches to the open workspace tab in any browser window, or opens a new one.
 async function openWorkspace() {
   const url = chrome.runtime.getURL('app.html');
-  // Chrome before version 116 cannot look up extension tabs without the tabs permission.
-  const contexts = await chrome.runtime.getContexts?.({ contextTypes: ['TAB'] }) || [];
+  const contexts = await chrome.runtime.getContexts({ contextTypes: ['TAB'] });
   const workspace = contexts.find(context => context.documentUrl?.startsWith(url));
   if (!workspace) {
     await chrome.tabs.create({ url });

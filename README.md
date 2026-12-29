@@ -35,7 +35,7 @@ It is built around **today**: you plan tasks, start them when you actually begin
 
 ## Installation
 
-Requires desktop Chrome or Edge.
+Requires desktop Chrome or Edge, version 116 or newer.
 
 1. Download or clone this repository.
 2. Open `chrome://extensions` in Chrome or `edge://extensions` in Edge.
@@ -43,7 +43,7 @@ Requires desktop Chrome or Edge.
 4. Select **Load unpacked** and choose the project folder.
 5. Click the extension's toolbar icon, then **Open workspace**.
 
-If the workspace is already open in any browser window, **Open workspace** switches to it. This needs version 116 or newer; older versions open a new tab.
+If the workspace is already open in any browser window, **Open workspace** switches to it.
 
 ## Usage
 
@@ -73,7 +73,7 @@ Times can be typed quickly: `546` becomes `5:46`, and `3` becomes `3:00`.
 
 Notes, tasks, timers, and settings are stored in the browser's local extension storage and are not sent to a server. The extension cannot read or change the websites you visit.
 
-The extension works fully offline. Its fonts are included, and its security policy blocks its pages from connecting to the internet.
+The extension works fully offline. Its fonts are included, and its security policy blocks its pages from connecting to the internet. See the [privacy policy](PRIVACY.md).
 
 | Permission | Why it is needed |
 | --- | --- |
@@ -94,6 +94,8 @@ The extension is plain HTML, CSS, and JavaScript on Manifest V3, with no build s
 | `scheduling.js` | Scheduling rules shared by all three |
 | `fonts/` | Bundled Inter and JetBrains Mono fonts |
 | `tests/` | Automated tests |
+| `scripts/package.js` | Builds the Chrome Web Store package |
+| `store/` | Store listing text and images |
 
 Run the tests with Node.js; no browser is needed:
 
@@ -102,6 +104,8 @@ node tests/run-tests.js
 ```
 
 The tests run `background.js` against simulated Chrome APIs and a virtual clock, and check the scheduling and helper functions directly.
+
+To build the Chrome Web Store package, run `npm run package`. It runs the tests, then creates a zip in `dist/`. Listing text and submission answers are in [store/listing.md](store/listing.md).
 
 Detailed behavior is described in:
 
