@@ -383,6 +383,8 @@ scenario('taskDisplayEnd: paused task keeps its scheduled end and break overlay 
   assert.equal(ongoingBreak.start, nowMs - MIN);
   closeTo(ongoingBreak.end, nowMs, 3000, 'dashed break overlay ends at the current time');
   assert.ok(ongoingBreak.end < app.taskDisplayEnd(paused), 'future scheduled time is not shown as break time');
+  const pausedExtended = { status: 'paused', start: iso(nowMs - HOUR), end: iso(nowMs - 10 * MIN), pausedAt: iso(nowMs - MIN), breaks: [] };
+  closeTo(app.taskDisplayEnd(pausedExtended), nowMs, 3000, 'paused extended task stays visible through the current time');
   const extended = { status: 'extended', start: iso(nowMs - HOUR), end: iso(nowMs - 10 * MIN) };
   closeTo(app.taskDisplayEnd(extended), nowMs, 3000, 'extended display end is current time');
 });

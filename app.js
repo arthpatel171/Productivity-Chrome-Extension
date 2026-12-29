@@ -642,7 +642,7 @@ function delayedAnchors(tasks = []) {
 }
 function taskDisplayEnd(task) {
   if (task.status === 'active') return new Date(task.end).getTime();
-  if (task.status === 'paused') return new Date(task.end).getTime();
+  if (task.status === 'paused') return Math.max(new Date(task.end).getTime(), now());
   return task.status === 'extended' ? now() : new Date(task.end).getTime();
 }
 function taskEditorEnd(task, current = now()) {
