@@ -14,16 +14,6 @@ function normalizeState(value) {
   next.settings = { ...DEFAULT_SETTINGS, ...storedSettings, silentNotifications: storedSettings.silentNotifications ?? storedSettings.enabled === false };
   return next;
 }
-function effectiveNow(settings, actualNow = Date.now()) {
-  const override = settings?.timeOverride;
-  if (!override?.enabled || !Number.isInteger(override.startMinutes) || !Number.isInteger(override.endMinutes) ||
-      override.startMinutes < 0 || override.endMinutes >= 1440 || override.startMinutes >= override.endMinutes ||
-      !Number.isInteger(override.selectedMinutes) || override.selectedMinutes < override.startMinutes ||
-      override.selectedMinutes > override.endMinutes) return actualNow;
-  const date = new Date(actualNow);
-  date.setHours(0, override.selectedMinutes, 0, 0);
-  return date.getTime();
-}
 
 async function load() {
   const result = await chrome.storage.local.get(['tasks', 'settings', 'countdown', 'todoState']);

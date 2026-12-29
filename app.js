@@ -40,16 +40,6 @@ const defaultTimeOverride = (current = Date.now()) => {
   const selectedMinutes = Math.max(480, Math.min(1320, date.getHours() * 60 + date.getMinutes()));
   return { enabled: false, startMinutes: 480, endMinutes: 1320, selectedMinutes };
 };
-function effectiveNow(settings, actualNow = Date.now()) {
-  const override = settings?.timeOverride;
-  if (!override?.enabled || !Number.isInteger(override.startMinutes) || !Number.isInteger(override.endMinutes) ||
-      override.startMinutes < 0 || override.endMinutes >= 1440 || override.startMinutes >= override.endMinutes ||
-      !Number.isInteger(override.selectedMinutes) || override.selectedMinutes < override.startMinutes ||
-      override.selectedMinutes > override.endMinutes) return actualNow;
-  const date = new Date(actualNow);
-  date.setHours(0, override.selectedMinutes, 0, 0);
-  return date.getTime();
-}
 function randomStandardColor(random = Math.random) {
   const index = Math.min(STANDARD_COLORS.length - 1, Math.floor(random() * STANDARD_COLORS.length));
   return STANDARD_COLORS[index][1];
@@ -714,22 +704,6 @@ function taskActualBreaks(task, end, current = now()) {
   const intervals = Array.isArray(task.actualBreaks) ? task.actualBreaks : task.breaks || [];
   return mergeBreakIntervals(appendOngoingPause(task, parseBreakIntervals(intervals), end, current));
 }
-function setCompletedTaskEnd(task, end) {
-  const endTime = new Date(end).getTime();
-  if (!Number.isFinite(endTime)) return;
-  const endIso = new Date(endTime).toISOString();
-  task.end = endIso;
-  task.actualEnd = endIso;
-  const clipIntervals = intervals => intervals.flatMap(interval => {
-    const start = new Date(interval.start).getTime();
-    const intervalEnd = new Date(interval.end).getTime();
-    if (!Number.isFinite(start) || !Number.isFinite(intervalEnd) || intervalEnd <= start || start >= endTime) return [];
-    const clippedEnd = Math.min(intervalEnd, endTime);
-    return [{ ...interval, end: new Date(clippedEnd).toISOString() }];
-  });
-  if (Array.isArray(task.breaks)) task.breaks = clipIntervals(task.breaks);
-  if (Array.isArray(task.actualBreaks)) task.actualBreaks = clipIntervals(task.actualBreaks);
-}
 function renderTasks() {
   const todayKey = localDayKey();
   if (calendarDay !== todayKey) {
@@ -738,7 +712,7 @@ function renderTasks() {
     calendarDay = todayKey;
     saveCalendar('Calendar start updated');
   }
-  syncExtendedTasks(); const calendar = $('#day-calendar'); const existingBody = calendar.querySelector('.calendar-day-body'); if (existingBody) calendarScrollTop = existingBody.scrollTop; calendar.replaceChildren(); renderTaskColorChart(); const day = dayBounds(); const configuredStart = state.calendar.visibleStartUserSet ? state.calendar.visibleStart : defaultCalendarStart(state.tasks); const startMinutes = Math.max(0, Math.min(1439, configuredStart)); const endMinutes = 1440; const range = endMinutes - startMinutes;
+  const calendar = $('#day-calendar'); const existingBody = calendar.querySelector('.calendar-day-body'); if (existingBody) calendarScrollTop = existingBody.scrollTop; calendar.replaceChildren(); renderTaskColorChart(); const day = dayBounds(); const configuredStart = state.calendar.visibleStartUserSet ? state.calendar.visibleStart : defaultCalendarStart(state.tasks); const startMinutes = Math.max(0, Math.min(1439, configuredStart)); const endMinutes = 1440; const range = endMinutes - startMinutes;
   const header = document.createElement('div'); header.className = 'calendar-day-header';
   const dayLabel = document.createElement('strong'); dayLabel.textContent = day.start.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
   header.append(dayLabel, createVisibleTimeEditor(startMinutes)); calendar.appendChild(header);
@@ -909,23 +883,6 @@ function calendarAxisLabel(minute, visibleEnd) {
   if (minute === visibleEnd && visibleEnd === 1440) return '11:59 PM';
   return formatMinutes(Math.min(minute, 1439));
 }
-function sameLocalDay(first, second) { return first.getFullYear() === second.getFullYear() && first.getMonth() === second.getMonth() && first.getDate() === second.getDate(); }
-function isSingleDayTask(task) {
-  const start = new Date(task?.start);
-  const end = new Date(task?.end);
-  if (!isValidDate(start) || !isValidDate(end) || end <= start || !sameLocalDay(start, end)) return false;
-  for (const value of [task.actualEnd, task.completedAt, task.pausedAt, task.originalStart, task.originalEnd].filter(Boolean)) {
-    const date = new Date(value);
-    if (!isValidDate(date) || !sameLocalDay(start, date)) return false;
-  }
-  const intervals = [...(Array.isArray(task.breaks) ? task.breaks : []), ...(Array.isArray(task.actualBreaks) ? task.actualBreaks : [])];
-  for (const interval of intervals) {
-    const breakStart = new Date(interval?.start);
-    const breakEnd = new Date(interval?.end);
-    if (!isValidDate(breakStart) || !isValidDate(breakEnd) || breakEnd <= breakStart || !sameLocalDay(start, breakStart) || !sameLocalDay(start, breakEnd)) return false;
-  }
-  return true;
-}
 function createVisibleTimeEditor(startMinutes) {
   const editor = document.createElement('div');
   editor.className = 'visible-time-editor';
@@ -995,56 +952,6 @@ function renderTaskEvent(events, task, dayStart, visibleStart, visibleEnd, ancho
   segments.forEach(segment => { const part = document.createElement('div'); part.className = `calendar-event-segment ${segment.type}`; part.style.top = `${(segment.start - start) / 60000 * CALENDAR_PIXELS_PER_MINUTE}px`; part.style.height = `${(segment.end - segment.start) / 60000 * CALENDAR_PIXELS_PER_MINUTE}px`; event.appendChild(part); });
   const label = document.createElement('div'); label.className = 'calendar-event-label'; label.innerHTML = `<strong>${escapeHtml(task.title)}</strong><span>${formatClock(new Date(start))} - ${formatClock(new Date(end))}</span>`; event.appendChild(label);
   event.title = task.title; event.tabIndex = 0; event.addEventListener('click', () => editTask(task)); event.addEventListener('keydown', keyboardEvent => { if (keyboardEvent.key === 'Enter' || keyboardEvent.key === ' ') { keyboardEvent.preventDefault(); editTask(task); } }); events.appendChild(event);
-}
-// Moves a task to a new start, keeping its duration and its scheduled break offsets.
-function moveTask(task, newStart) {
-  const delta = newStart - new Date(task.start).getTime();
-  const shift = value => new Date(new Date(value).getTime() + delta).toISOString();
-  task.end = shift(task.end);
-  task.start = new Date(newStart).toISOString();
-  if (Array.isArray(task.breaks)) task.breaks = task.breaks.map(item => ({ ...item, start: shift(item.start), end: shift(item.end) }));
-}
-// True while a task runs past its scheduled end, either working or on a break.
-function isOverrunning(task, current) {
-  return task.status === 'extended' || (task.status === 'paused' && !task.delayed && new Date(task.end).getTime() <= current);
-}
-// Pushes scheduled tasks planned at or after `from` just far enough to start no earlier
-// than `cursor` and not overlap each other. Free time is used up first.
-function pushFollowingTasks(tasks, source, from, cursor) {
-  let changed = false;
-  const startOf = task => new Date(task.start).getTime();
-  const endOf = task => new Date(task.end).getTime();
-  const later = tasks
-    .filter(task => task.id !== source.id && task.status !== 'completed' && !task.delayed && startOf(task) >= from)
-    .sort((a, b) => startOf(a) - startOf(b));
-  for (const task of later) {
-    const start = startOf(task);
-    // Tasks that already started keep their real start time.
-    if (task.status === 'scheduled' && start < cursor) {
-      const newEnd = cursor + endOf(task) - start;
-      if (!sameLocalDay(new Date(start), new Date(cursor)) || !sameLocalDay(new Date(cursor), new Date(newEnd))) break;
-      task.originalStart = task.originalStart || task.start;
-      task.originalEnd = task.originalEnd || task.end;
-      moveTask(task, cursor);
-      changed = true;
-    }
-    cursor = Math.max(cursor, endOf(task));
-  }
-  return changed;
-}
-// Keep these scheduling helpers in sync with the copies in background.js.
-function pushLaterTasks(tasks, current) {
-  let changed = false;
-  tasks.filter(task => isOverrunning(task, current)).sort((a, b) => new Date(a.end) - new Date(b.end)).forEach(source => {
-    const sourceEnd = new Date(source.end).getTime();
-    if (pushFollowingTasks(tasks, source, sourceEnd, Math.max(sourceEnd, current))) changed = true;
-  });
-  return changed;
-}
-function syncExtendedTasks(source = state) {
-  const changed = pushLaterTasks(source.tasks, now());
-  if (changed) saveTasks();
-  return changed;
 }
 function setTaskAmPm(type, period, userInitiated = true) {
   const form = $('#task-form');
@@ -2105,5 +2012,5 @@ if (typeof document !== 'undefined') {
   window.addEventListener('pagehide', flushNotesSave);
 } else if (typeof module !== 'undefined' && module.exports) {
   // Node test entry point: expose the pure scheduling helpers without starting the UI.
-  module.exports = { delayedAnchors, syncExtendedTasks, taskElapsedWindow, taskCreationStatus, effectiveNow, taskActivityForDay, mergeTaskDurations, randomStandardColor, previousTaskColor, newTaskColorForTitle, taskBreaks, taskBreakEntries, taskDisplayEnd, taskEditorEnd, taskEditorSavedEnd, splitElapsedBreaks, removeLoggedBreaks, setCompletedTaskEnd, breakAmPmDefaults, parseTimeOnDate, normalizeClockInput, shortestEndPeriod, formatDuration, formatElapsedDuration, calendarAxisLabel, isSingleDayTask };
+  module.exports = { delayedAnchors, taskElapsedWindow, taskCreationStatus, taskActivityForDay, mergeTaskDurations, randomStandardColor, previousTaskColor, newTaskColorForTitle, taskBreaks, taskBreakEntries, taskDisplayEnd, taskEditorEnd, taskEditorSavedEnd, splitElapsedBreaks, removeLoggedBreaks, breakAmPmDefaults, parseTimeOnDate, normalizeClockInput, shortestEndPeriod, formatDuration, formatElapsedDuration, calendarAxisLabel };
 }

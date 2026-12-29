@@ -12,6 +12,7 @@ behavior that may differ from the current implementation.
   - `popup.html` and `popup.js` for the browser action popup.
   - `app.html`, `app.js`, and `styles.css` for the full workspace.
   - `background.js` as the Manifest V3 service worker.
+  - `scheduling.js` for the scheduling rules shared by all three.
 - User data is stored in the browser's `chrome.storage.local` area.
 - Data is global to the extension and is not separated by website, tab, or
   browser origin.
@@ -188,8 +189,7 @@ Each task stores:
 - A unique identifier, title, and color.
 - Start and end timestamps for its scheduled or actual timeline.
 - A status and optional actual start/completion timestamps.
-- Optional reminder state and original timestamps used when later tasks are
-  shifted around an extended task.
+- Optional reminder state.
 - Scheduled break times in `breaks`, distinct from actual intervals in
   `actualBreaks`.
 - The current break state, when paused, and recorded actual break intervals.
@@ -251,8 +251,8 @@ Intervals that meet at the same timestamp do not overlap.
   until the user manually edits that field.
 - A scheduled task does not accrue work time until the user chooses **Begin**.
   Beginning moves the task's start, end, and scheduled breaks to the actual start
-  time, keeping its duration, and keeps the planned start separately. Waiting
-  time before the actual start is never counted as work.
+  time, keeping its duration. Waiting time before the actual start is never
+  counted as work.
 - If beginning late makes a task overlap later scheduled tasks, those tasks are
   pushed back. A task that would then run past midnight ends at the end of the day.
 - Delaying a task moves its planned start, end, and scheduled break times
@@ -459,6 +459,13 @@ Intervals that meet at the same timestamp do not overlap.
   **Finish** or **Extend**.
 - Extending preserves the task's current phase: actual work continues to grow
   if work is active; actual break time continues to grow if a break is active.
+- One rule places later tasks: scheduled tasks wait for started work, then run in
+  order without overlapping. It covers extending, extending during a break, and
+  starting a task late.
+- A scheduled task whose start passed without being started moves to directly
+  after the started task it conflicts with, and alerts again at its new start.
+  While no task is in progress, it stays at its planned time.
+- Tasks that no longer fit before midnight stay where they are.
 - Extension first occupies available whitespace after the task. Later tasks
   are shifted only when extension reaches their effective start time.
 - When a later task is shifted, its duration is preserved. Its start, end, and
@@ -482,8 +489,8 @@ Intervals that meet at the same timestamp do not overlap.
   that time.
 - Extension and task-shift calculations preserve task durations and must not
   introduce task/task or actual-break/actual-break overlaps.
-- The service worker performs extension and shifting when its scheduled
-  extension work runs.
+- Only the service worker moves tasks. It does so whenever it rebuilds alarms and
+  about once a minute while a task runs past its scheduled end.
 
 ### 7.5 Task color pie chart
 
@@ -719,11 +726,11 @@ Import behavior:
   breaks, and countdowns, and then checks for missed reminders.
 - Storage changes cause task, break, and countdown alarms to be rebuilt.
 - Existing task-start, task-end, task-break-start, task-break-end, task-extension, and countdown alarms are
-  cleared before rebuilding.
+  cleared before rebuilding, except task and break alarms that are already due.
 - Completed tasks do not receive future task or break alarms.
-- Disabled extension state prevents task, break, and reminder scheduling.
-- Extended tasks receive a periodic extension tick. Storage changes do not
-  postpone a tick that is already pending.
+- Silent notifications suppress alerts only. Alarms, timers, and task shifting
+  continue to run.
+- Tasks running past their scheduled end receive an extension tick each minute.
 - Active breaks remain active until ended or until their task is finished;
   extending a break continues its duration and shifts later tasks after
   available whitespace is consumed.

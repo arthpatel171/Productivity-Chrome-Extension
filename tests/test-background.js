@@ -278,7 +278,6 @@ scenario('Task finish: Extend keeps the task growing, pushes later tasks back, a
   const shifted = env.task(later.id);
   assert.equal(new Date(shifted.start).getTime(), t0 + 35 * MIN, 'later task pushed back by the extension');
   assert.equal(new Date(shifted.end).getTime(), t0 + 45 * MIN);
-  assert.equal(shifted.originalStart, later.start, 'original schedule remembered');
   assert.equal(env.task(backlog.id).start, backlogStart, 'delayed tasks keep their own sliding display and are not rewritten');
   assert.ok(env.alarmByName('task-extension-tick'), 'tick re-arms for the next minute');
   assert.deepEqual([...env.notificationsAll().keys()], [taskNotifId(later.id, 'start')], 'the reached task alerts once');
@@ -502,6 +501,7 @@ scenario('Breaks: end/snooze alerts respect status (never for completed or delay
   const breakEnd = t0 + 20 * MIN;
   const delayedTask = makeTask({
     status: 'active',
+    delayed: true,
     start: isoAt(t0 - HOUR),
     end: isoAt(t0 + 2 * HOUR),
     breaks: [{ start: isoAt(breakStart), end: isoAt(breakEnd) }]
@@ -539,11 +539,14 @@ scenario('Startup catch-up: missed start, finish (active and paused), and break-
     end: isoAt(t0 + 2 * HOUR),
     breaks: [{ start: isoAt(t0 - 5 * MIN), end: isoAt(t0 + 5 * MIN) }]
   });
-  env.seed({ tasks: [missedStart, missedFinish, pausedOverFinish, missedBreak], settings: {}, countdown: { endsAt: null } });
+  env.seed({ tasks: [missedFinish, pausedOverFinish, missedBreak], settings: {}, countdown: { endsAt: null } });
   await env.onStartup();
+  const idle = createEnv(t0); // nothing in progress, so the missed task keeps its time
+  idle.seed({ tasks: [missedStart], settings: {}, countdown: { endsAt: null } });
+  await idle.onStartup();
 
-  assert.ok(env.notification(taskNotifId(missedStart.id, 'start')), 'missed start alert');
-  assert.equal(env.task(missedStart.id).status, 'scheduled', 'a never-started task stays scheduled');
+  assert.ok(idle.notification(taskNotifId(missedStart.id, 'start')), 'missed start alert');
+  assert.equal(idle.task(missedStart.id).status, 'scheduled', 'a never-started task stays scheduled');
   assert.ok(env.notification(taskNotifId(missedFinish.id, 'end')), 'missed finish alert');
   assert.equal(env.task(missedFinish.id).status, 'extended');
   assert.ok(env.notification(taskNotifId(pausedOverFinish.id, 'end')), 'missed finish alert reaches a paused task too');
@@ -686,17 +689,42 @@ scenario('Breaks: no resume alert when the scheduled break was never begun', asy
   assert.equal(env.notification(breakNotifId(task.id, 'end', end)), undefined);
 });
 
-scenario('Extension tick survives frequent saves from the open workspace', async () => {
+scenario('Overdue task: moves after the task being worked on and alerts again there', async () => {
   const t0 = baseTime();
   const env = createEnv(t0);
-  env.seed({ tasks: [makeTask({ status: 'extended', start: isoAt(t0 - HOUR), end: isoAt(t0) })], settings: {}, countdown: { endsAt: null } });
+  const overdue = makeTask({ status: 'scheduled', reminded: { start: true }, start: isoAt(t0 - 15 * MIN), end: isoAt(t0 + 30 * MIN) });
+  const working = makeTask({ status: 'scheduled', delayed: true, start: isoAt(t0 - HOUR), end: isoAt(t0) });
+  env.seed({ tasks: [overdue, working], settings: {}, countdown: { endsAt: null } });
   await env.onInstalled();
-  const due = env.alarmByName('task-extension-tick').when;
-  env.advance(30 * 1000);
-  await env.save({ tasks: env.tasks() });
-  assert.equal(env.alarmByName('task-extension-tick').when, due, 'a save does not postpone the pending tick');
-  await env.save({ tasks: [] });
-  assert.equal(env.alarmByName('task-extension-tick'), undefined, 'tick is cleared when nothing is extended');
+  assert.equal(env.task(overdue.id).start, overdue.start, 'stays put while nothing is in progress');
+  await env.send({ type: 'TASK_ACTION', taskId: working.id, action: 'start' });
+  assert.equal(env.task(overdue.id).start, isoAt(t0 + HOUR));
+  assert.equal(env.task(overdue.id).end, isoAt(t0 + HOUR + 45 * MIN));
+  env.advance(HOUR);
+  await env.fireAllDue();
+  assert.ok(env.notification(taskNotifId(overdue.id, 'start')), 'alerts at its new start');
+  await env.dismiss(taskNotifId(overdue.id, 'start'));
+  env.advance(5 * MIN);
+  await env.fireAllDue();
+  assert.equal(env.task(overdue.id).start, isoAt(t0 + HOUR + 5 * MIN), 'keeps moving while the current task runs over');
+  assert.equal(env.notification(taskNotifId(overdue.id, 'start')), undefined, 'without repeating the alert every minute');
+});
+
+scenario('Silent mode keeps scheduling without alerts', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const task = makeTask({ status: 'active', start: isoAt(t0 - HOUR), end: isoAt(t0 + 10 * MIN) });
+  const later = makeTask({ status: 'scheduled', start: isoAt(t0 + 15 * MIN), end: isoAt(t0 + 45 * MIN) });
+  env.seed({ tasks: [task, later], settings: { silentNotifications: true }, countdown: { endsAt: t0 + 5 * MIN } });
+  await env.onInstalled();
+  env.advance(10 * MIN);
+  await env.fireAllDue();
+  assert.equal(env.task(task.id).status, 'extended');
+  assert.equal(env.countdown().endsAt, null, 'the timer still completes');
+  env.advance(10 * MIN);
+  await env.fireAllDue();
+  assert.equal(env.task(later.id).start, isoAt(t0 + 20 * MIN), 'later tasks are still pushed');
+  assert.equal(env.notificationsAll().size, 0);
 });
 
 scenario('Task finish: Extend during a break keeps the break running and pushes later tasks', async () => {

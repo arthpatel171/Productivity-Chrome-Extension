@@ -40,7 +40,8 @@ Offline workspace for scheduling tasks, tracking time, and organizing notes-all 
 - **Task start**: tasks scheduled for a later start alert when their start time arrives with **Start now** and **Delay**. A delayed task stays scheduled and slides down the timeline until you start it manually, without recurring popups.
 - **Task finish**: when a started task's finish time passes and it is unfinished (including while on a break), a notification offers **Extend** (the task keeps growing, using up free time before it pushes later tasks and their breaks back) and **Finish**, without recurring popups.
 - **Breaks**: at a scheduled break start, **Begin** or **Cancel** (Cancel removes that break); at the break end, if you are on a break, **Resume** or **Snooze** (Snooze repeats the alert every 5 minutes until you resume).
-- Turn everything off with the **Silent notifications** toggle in the browser action popup.
+- **Overdue tasks**: a scheduled task you never started moves to after the task you are working on and alerts again at its new time.
+- Turn alerts off with the **Silent notifications** toggle in the browser action popup. Scheduling and timers keep running.
 
 ## Privacy and Storage
 
@@ -58,7 +59,7 @@ The notification and scheduling logic is covered by an offline test suite that n
 node tests/run-tests.js
 ```
 
-(or `npm test`). The harness loads `background.js` into a sandbox with fake Chrome storage/alarm/notification APIs and a virtual clock, then drives every scenario from `browsernotificationrequirements.md`: timer alerts at zero, task start (Start now / Delay), finish (Extend / Finish), break Begin / Cancel / Resume, 5-minute snooze repetition, missed alerts after a browser restart, stale-alert cleanup, silent mode, and night rollover. `app.js` exposes its pure scheduling helpers (`delayedAnchors`, `syncExtendedTasks`, etc.) for unit testing without the DOM; the browser build is unaffected.
+(or `npm test`). The harness loads `background.js` into a sandbox with fake Chrome storage/alarm/notification APIs and a virtual clock, then drives every scenario from `browsernotificationrequirements.md`: timer alerts at zero, task start (Start now / Delay), finish (Extend / Finish), break Begin / Cancel / Resume, 5-minute snooze repetition, missed alerts after a browser restart, stale-alert cleanup, silent mode, and night rollover. Shared scheduling rules live in `scheduling.js`. That file and `app.js` expose their pure helpers (`resolveOverlaps`, `delayedAnchors`, etc.) for unit testing without the DOM; the browser build is unaffected.
 
 ## Technologies
 

@@ -59,7 +59,7 @@ function createEnv(startMs) {
       },
       async clear(name) { return db.alarms.delete(name); },
       async getAll() {
-        return [...db.alarms.entries()].map(([name, alarm]) => ({ name, ...alarm }));
+        return [...db.alarms.entries()].map(([name, alarm]) => ({ name, scheduledTime: alarm.when, ...alarm }));
       },
       onAlarm: { addListener(fn) { listeners.alarm.push(fn); } }
     },
@@ -96,7 +96,8 @@ function createEnv(startMs) {
     clearInterval: () => {},
     setTimeout: (fn) => { fn(); return 0; },
     clearTimeout: () => {},
-    Date: FakeDate
+    Date: FakeDate,
+    importScripts: file => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), sandbox, { filename: file })
   };
   vm.createContext(sandbox);
   vm.runInContext(BACKGROUND_SRC, sandbox, { filename: 'background.js' });
@@ -165,6 +166,7 @@ function createEnv(startMs) {
       for (const fn of listeners.button) fn(id, index);
       await flush();
     },
+    async dismiss(id) { db.notifications.delete(id); },
     async bodyClick(id) {
       for (const fn of listeners.clicked) fn(id);
       await flush();

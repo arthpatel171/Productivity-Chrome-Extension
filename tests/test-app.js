@@ -14,6 +14,8 @@ global.chrome = {
 };
 if (!global.crypto) global.crypto = require('node:crypto').webcrypto;
 
+const scheduling = require('../scheduling.js');
+Object.assign(global, scheduling); // app.html loads scheduling.js first
 const app = require('../app.js');
 
 const MIN = 60 * 1000;
@@ -197,9 +199,9 @@ scenario('Time override: selected clock time replaces local time while enabled',
   expected.setHours(8, 30, 0, 0);
   const settings = { timeOverride: { enabled: true, startMinutes: 8 * 60, endMinutes: 22 * 60, selectedMinutes: 8 * 60 + 30 } };
 
-  assert.equal(app.effectiveNow(settings, actual), expected.getTime());
-  assert.equal(app.effectiveNow({ timeOverride: { ...settings.timeOverride, enabled: false } }, actual), actual);
-  assert.equal(app.effectiveNow({ timeOverride: { ...settings.timeOverride, selectedMinutes: 1440 } }, actual), actual, 'invalid slider values fall back to local time');
+  assert.equal(scheduling.effectiveNow(settings, actual), expected.getTime());
+  assert.equal(scheduling.effectiveNow({ timeOverride: { ...settings.timeOverride, enabled: false } }, actual), actual);
+  assert.equal(scheduling.effectiveNow({ timeOverride: { ...settings.timeOverride, selectedMinutes: 1440 } }, actual), actual, 'invalid slider values fall back to local time');
 });
 
 scenario('taskActivityForDay: counts only elapsed work and breaks inside today', () => {
@@ -331,7 +333,7 @@ scenario('Completing a task trims breaks at its end and treats later time as whi
   };
   const completedEnd = at(10, 30);
 
-  app.setCompletedTaskEnd(task, completedEnd);
+  scheduling.setCompletedTaskEnd(task, completedEnd);
 
   assert.equal(task.end, iso(completedEnd));
   assert.equal(task.actualEnd, iso(completedEnd), 'editing a completed task updates the chart end');
@@ -346,19 +348,18 @@ scenario('Completing a task trims breaks at its end and treats later time as whi
   });
 });
 
-scenario('syncExtendedTasks: extended task pushes later tasks and leaves delayed ones alone', () => {
-  const nowMs = Date.now();
+scenario('resolveOverlaps: extended task pushes later tasks and leaves delayed ones alone', () => {
+  const nowMs = new Date().setHours(13, 0, 0, 0);
   const extended = { id: 'e', status: 'extended', start: iso(startOfToday() + HOUR), end: iso(nowMs - 10 * MIN), breaks: [] };
   const later = { id: 'l', status: 'scheduled', start: iso(nowMs - 5 * MIN), end: iso(nowMs + 5 * MIN), breaks: [{ start: iso(nowMs), end: iso(nowMs + 2 * MIN) }] };
   const next = { id: 'n', status: 'scheduled', start: iso(nowMs + 6 * MIN), end: iso(nowMs + 16 * MIN), breaks: [] };
   const distant = { id: 'd', status: 'scheduled', start: iso(nowMs + 60 * MIN), end: iso(nowMs + 70 * MIN), breaks: [] };
   const distantStart = distant.start;
   const backlog = { id: 'b', status: 'scheduled', delayed: true, start: iso(nowMs + 30 * MIN), end: iso(nowMs + 35 * MIN), breaks: [] };
-  const laterStart = later.start;
   const backlogStart = backlog.start;
   const state = { tasks: [extended, later, next, distant, backlog] };
 
-  const changed = app.syncExtendedTasks(state);
+  const changed = scheduling.resolveOverlaps(state.tasks, nowMs);
   assert.equal(changed, true);
   closeTo(new Date(later.start).getTime(), nowMs, 3000, 'later task pushed to the end of the extension');
   assert.equal(new Date(later.breaks[0].start) - new Date(later.start), 5 * MIN, 'break keeps its offset from the task start');
@@ -366,7 +367,7 @@ scenario('syncExtendedTasks: extended task pushes later tasks and leaves delayed
   assert.equal(next.start, later.end, 'the following task is pushed only enough to avoid an overlap');
   assert.equal(new Date(next.end) - new Date(next.start), 10 * MIN, 'duration preserved');
   assert.equal(distant.start, distantStart, 'free time absorbs the rest of the extension');
-  assert.equal(later.originalStart, laterStart, 'original schedule preserved');
+  assert.equal(scheduling.resolveOverlaps(state.tasks, nowMs + 20 * 1000), false, 'repeating within the same minute moves nothing');
   assert.equal(state.tasks.find(t => t.id === 'b').start, backlogStart, 'delayed backlog keeps its own sliding slot, untouched by push-back');
 });
 
@@ -406,9 +407,9 @@ scenario('calendar tasks must have valid ordered endpoints on one local day', ()
   const start = new Date(day); start.setHours(23, 55);
   const sameDayEnd = new Date(day); sameDayEnd.setHours(23, 59);
   const nextDayEnd = new Date(day); nextDayEnd.setDate(nextDayEnd.getDate() + 1); nextDayEnd.setHours(0, 5);
-  assert.equal(app.isSingleDayTask({ start: start.toISOString(), end: sameDayEnd.toISOString() }), true);
-  assert.equal(app.isSingleDayTask({ start: start.toISOString(), end: nextDayEnd.toISOString() }), false);
-  assert.equal(app.isSingleDayTask({ start: sameDayEnd.toISOString(), end: start.toISOString() }), false);
+  assert.equal(scheduling.isSingleDayTask({ start: start.toISOString(), end: sameDayEnd.toISOString() }), true);
+  assert.equal(scheduling.isSingleDayTask({ start: start.toISOString(), end: nextDayEnd.toISOString() }), false);
+  assert.equal(scheduling.isSingleDayTask({ start: sameDayEnd.toISOString(), end: start.toISOString() }), false);
 });
 
 scenario('calendarAxisLabel: calendar ends at the final minute of the local day', () => {
