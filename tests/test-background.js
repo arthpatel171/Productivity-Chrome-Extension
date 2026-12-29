@@ -270,14 +270,18 @@ scenario('Task finish: Extend keeps the task growing, pushes later tasks back, a
 
   env.advance(10 * MIN);
   await env.fireAllDue(); // tick fires
+  assert.equal(env.task(later.id).start, later.start, 'free time is used up before later tasks move');
+  assert.equal(env.notificationsAll().size, 0, 'extension growth creates no popups');
+
+  env.advance(15 * MIN);
+  await env.fireAllDue();
   const shifted = env.task(later.id);
-  assert.equal(new Date(shifted.start).getTime(), t0 + 40 * MIN, 'later task pushed back by the extension');
-  assert.equal(new Date(shifted.end).getTime(), t0 + 50 * MIN);
+  assert.equal(new Date(shifted.start).getTime(), t0 + 35 * MIN, 'later task pushed back by the extension');
+  assert.equal(new Date(shifted.end).getTime(), t0 + 45 * MIN);
   assert.equal(shifted.originalStart, later.start, 'original schedule remembered');
   assert.equal(env.task(backlog.id).start, backlogStart, 'delayed tasks keep their own sliding display and are not rewritten');
   assert.ok(env.alarmByName('task-extension-tick'), 'tick re-arms for the next minute');
-  assert.equal(env.alarmByName(`task-start-${later.id}`).when, t0 + 40 * MIN, 'pushed task start alarm follows the new time');
-  assert.equal(env.notificationsAll().size, 0, 'extension growth creates no popups');
+  assert.deepEqual([...env.notificationsAll().keys()], [taskNotifId(later.id, 'start')], 'the reached task alerts once');
   noRepeatingAlarms(env);
 });
 
@@ -654,6 +658,93 @@ scenario('Night rollover: calendar tasks and their alerts are cleared', async ()
   const midnight = env.alarmByName('midnight-task-cleanup');
   assert.ok(midnight && midnight.when > env.clock.now, 'next midnight re-armed');
   noRepeatingAlarms(env);
+});
+
+scenario('Missed midnight: tasks from an earlier day are removed at startup without alerts', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const old = makeTask({ status: 'scheduled', start: isoAt(t0), end: isoAt(t0 + HOUR) });
+  env.seed({ tasks: [old], settings: {}, countdown: { endsAt: null }, notes: ['kept'] });
+  env.advance(20 * HOUR);
+  const today = makeTask({ status: 'scheduled', start: isoAt(env.clock.now + HOUR), end: isoAt(env.clock.now + 2 * HOUR) });
+  env.seed({ tasks: [old, today] });
+  await env.onStartup();
+  assert.deepEqual(env.tasks().map(task => task.id), [today.id], 'only the earlier day is removed');
+  assert.equal(env.notificationsAll().size, 0, 'no alerts for removed tasks');
+  assert.ok(env.alarmByName(`task-start-${today.id}`), 'today is still scheduled');
+});
+
+scenario('Breaks: no resume alert when the scheduled break was never begun', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const end = t0 + 20 * MIN;
+  const task = makeTask({ status: 'active', start: isoAt(t0 - HOUR), end: isoAt(t0 + HOUR), breaks: [{ start: isoAt(t0 + 10 * MIN), end: isoAt(end) }] });
+  env.seed({ tasks: [task], settings: {}, countdown: { endsAt: null } });
+  await env.onInstalled();
+  env.advance(20 * MIN);
+  await env.fireAllDue();
+  assert.equal(env.notification(breakNotifId(task.id, 'end', end)), undefined);
+});
+
+scenario('Extension tick survives frequent saves from the open workspace', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  env.seed({ tasks: [makeTask({ status: 'extended', start: isoAt(t0 - HOUR), end: isoAt(t0) })], settings: {}, countdown: { endsAt: null } });
+  await env.onInstalled();
+  const due = env.alarmByName('task-extension-tick').when;
+  env.advance(30 * 1000);
+  await env.save({ tasks: env.tasks() });
+  assert.equal(env.alarmByName('task-extension-tick').when, due, 'a save does not postpone the pending tick');
+  await env.save({ tasks: [] });
+  assert.equal(env.alarmByName('task-extension-tick'), undefined, 'tick is cleared when nothing is extended');
+});
+
+scenario('Task finish: Extend during a break keeps the break running and pushes later tasks', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const task = makeTask({ status: 'paused', pausedAt: isoAt(t0), start: isoAt(t0 - HOUR), end: isoAt(t0 + 10 * MIN) });
+  const later = makeTask({ status: 'scheduled', start: isoAt(t0 + 15 * MIN), end: isoAt(t0 + 45 * MIN) });
+  env.seed({ tasks: [task, later], settings: {}, countdown: { endsAt: null } });
+  await env.onInstalled();
+  env.advance(10 * MIN);
+  await env.fireAllDue();
+  await env.clickButton(taskNotifId(task.id, 'end'), 0); // Extend
+  assert.equal(env.task(task.id).status, 'paused', 'still on the break');
+  assert.equal(env.task(task.id).pausedAt, isoAt(t0));
+  assert.equal(env.notification(taskNotifId(task.id, 'end')), undefined);
+
+  env.advance(10 * MIN);
+  await env.fireAllDue();
+  assert.equal(env.task(later.id).start, isoAt(t0 + 20 * MIN), 'the extended break pushes the later task');
+  await env.send({ type: 'TASK_ACTION', taskId: task.id, action: 'resume' });
+  assert.equal(env.task(task.id).status, 'extended');
+  assert.deepEqual(env.task(task.id).actualBreaks, [{ start: isoAt(t0), end: isoAt(t0 + 20 * MIN) }], 'the whole break is recorded');
+});
+
+scenario('Task start: starting late moves the task and its breaks to the actual start', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const task = makeTask({ status: 'scheduled', delayed: true, start: isoAt(t0 - 20 * MIN), end: isoAt(t0 + 40 * MIN), breaks: [{ start: isoAt(t0 + 10 * MIN), end: isoAt(t0 + 20 * MIN) }] });
+  const later = makeTask({ status: 'scheduled', start: isoAt(t0 + 45 * MIN), end: isoAt(t0 + 75 * MIN) });
+  env.seed({ tasks: [task, later], settings: {}, countdown: { endsAt: null } });
+  await env.onInstalled();
+  await env.send({ type: 'TASK_ACTION', taskId: task.id, action: 'start' });
+  const started = env.task(task.id);
+  assert.equal(started.start, isoAt(t0), 'waiting time is not counted as work');
+  assert.equal(started.end, isoAt(t0 + 60 * MIN));
+  assert.deepEqual(started.breaks, [{ start: isoAt(t0 + 30 * MIN), end: isoAt(t0 + 40 * MIN) }]);
+  assert.equal(env.task(later.id).start, isoAt(t0 + 60 * MIN), 'the next task no longer overlaps');
+});
+
+scenario('Task start: a late start near midnight is cut at the end of the day, not lost', async () => {
+  const t0 = baseTime() + 10 * HOUR; // 23:00
+  const env = createEnv(t0);
+  const task = makeTask({ status: 'scheduled', delayed: true, start: isoAt(t0 - 3 * HOUR), end: isoAt(t0 - HOUR) });
+  env.seed({ tasks: [task], settings: {}, countdown: { endsAt: null } });
+  await env.onInstalled();
+  await env.send({ type: 'TASK_ACTION', taskId: task.id, action: 'start' });
+  assert.equal(env.task(task.id).status, 'active');
+  assert.equal(env.task(task.id).end, isoAt(t0 + HOUR - 1));
 });
 
 scenario('Clicking a task alert body opens the workspace; clicking the timer alert dismisses it', async () => {

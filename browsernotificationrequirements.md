@@ -43,8 +43,8 @@ No other Time tools condition can trigger a popup.
 - Extension first consumes available whitespace. Later tasks are shifted only
   when the extension reaches their effective start time. Their durations and
   scheduled break offsets are preserved.
-- Extension can continue past midnight; the calendar timeline adds after-
-  midnight hours as needed rather than ending the task at 11:59 PM.
+- Extension and task shifts stop at the local date boundary. Calendar tasks are
+  cleared at midnight, or at the next browser startup if the browser was closed.
 - If a shifted task's effective start time has arrived, its start notification
   is sent immediately unless that task was started or delayed.
 - Extending a task does not create recurring popups at a fixed interval.
@@ -66,6 +66,8 @@ No other Time tools condition can trigger a popup.
   - **End** closes the actual break at the current time and resumes work.
   - **Extend** keeps the break active; the break continues to grow and later
     tasks are shifted as the extension consumes whitespace.
+- If the break was never begun or has already ended, no break-end notification
+  appears.
 - If the task's finish time arrives while a break is active, the task-finish
   notification offers **Finish** and **Extend**. Finishing closes both task
   and break; extending keeps the break active.

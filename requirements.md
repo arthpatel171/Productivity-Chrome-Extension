@@ -17,7 +17,9 @@ behavior that may differ from the current implementation.
   browser origin.
 - Notes, tasks, timers, theme settings, recent fonts, and calendar settings do
   not require an external server or cloud account.
-- The extension requests storage, alarms, and notifications permissions only.
+- The extension requests storage, unlimited storage, alarms, and notifications
+  permissions only. Unlimited storage removes the default local storage limit so
+  notes with pasted images can keep saving.
 - The extension does not require access to or rewrite host-page content.
 - Users can silence browser notifications without disabling timers, task alarms,
   or task scheduling.
@@ -152,6 +154,9 @@ Typing shortcuts are supported:
 - Stopwatch elapsed time, running state, and lap descriptions are persisted.
 - The display updates once per second while the workspace is open.
 - Stopwatch state remains stored when the workspace is closed or reloaded.
+- The main stopwatch button always matches the stored state, including after a
+  reload or import: **Pause** while running, **Resume** while paused with elapsed
+  time, and **Start** after a reset.
 
 ## 5. Countdown
 
@@ -245,7 +250,11 @@ Intervals that meet at the same timestamp do not overlap.
 - While editing an extended task, its end-time field follows the current time
   until the user manually edits that field.
 - A scheduled task does not accrue work time until the user chooses **Begin**.
-  Beginning records its actual start separately from its planned start.
+  Beginning moves the task's start, end, and scheduled breaks to the actual start
+  time, keeping its duration, and keeps the planned start separately. Waiting
+  time before the actual start is never counted as work.
+- If beginning late makes a task overlap later scheduled tasks, those tasks are
+  pushed back. A task that would then run past midnight ends at the end of the day.
 - Delaying a task moves its planned start, end, and scheduled break times
   together while preserving task duration and break offsets. The delayed task
   remains unstarted, sends no further task notifications, and contributes no
@@ -304,6 +313,8 @@ Intervals that meet at the same timestamp do not overlap.
   notification appears with "It's time to take a break" and Begin / Cancel
   buttons. Begin starts the break as scheduled (pausing the task), while Cancel
   does not start the break and removes that break from the task schedule.
+- If no actual break is active at a scheduled break's end, no resume
+  notification is shown.
 - When a scheduled break end time arrives while an actual break is active, a
   browser notification appears displaying "Time to resume [Task Name]" with
   **End** and **Extend** buttons.
@@ -452,6 +463,10 @@ Intervals that meet at the same timestamp do not overlap.
   are shifted only when extension reaches their effective start time.
 - When a later task is shifted, its duration is preserved. Its start, end, and
   scheduled breaks move together. Later tasks must remain non-overlapping.
+- Each later task moves only as far as needed to avoid an overlap, so whitespace
+  between later tasks is also consumed before the next task moves.
+- Tasks that have already started keep their actual start time and are not
+  shifted.
 - As extension continues, it consumes whitespace in timeline order and pushes
   subsequent tasks forward as needed; whitespace is never counted as work or
   break time.
@@ -549,6 +564,10 @@ Intervals that meet at the same timestamp do not overlap.
 
 - At local midnight, all stored calendar tasks and calendar view settings are
   cleared. Notes, timers, and general settings remain stored.
+- If the browser is closed at midnight, tasks from earlier days are removed the
+  next time the service worker schedules tasks, including at browser startup.
+  Removed tasks do not produce notifications, and tasks for the current day are
+  kept.
 - Tasks cannot continue into a new local date. A task still active at midnight
   is removed with the rest of the calendar data.
 - A nighttime whitespace interval strictly longer than four hours begins a
@@ -676,8 +695,16 @@ Import behavior:
   settings, recent fonts, custom text-box colors, and calendar start settings.
 - The workspace listens for storage changes across open tabs, the popup, and the
   service worker.
+- If a task changes in the background while its editor is open, fields the user
+  has edited keep their unsaved values and the other fields update.
 - External state changes update in-memory state and refresh the workspace so
   that multiple open tabs always display current data.
+- Returning focus to the workspace refreshes time-based displays only. It keeps
+  the selected note, the chosen calendar start, and unsaved task edits.
+- Typing in notes is saved about 400 milliseconds after the user pauses, and
+  immediately when the editor loses focus or the workspace is hidden or closed.
+- If a workspace save fails, a status message says that the latest changes are
+  not stored and suggests exporting a backup.
 - Theme changes are applied when synchronized state changes.
 - Stopwatch and countdown displays update every second while the workspace is
   open.
@@ -688,14 +715,15 @@ Import behavior:
 ## 12. Background service-worker behavior
 
 - Installation schedules persisted tasks, breaks, and countdowns.
-- Browser startup schedules persisted tasks, breaks, and countdowns and checks for missed
-  reminders.
+- Browser startup removes tasks from earlier days, then schedules persisted tasks,
+  breaks, and countdowns, and then checks for missed reminders.
 - Storage changes cause task, break, and countdown alarms to be rebuilt.
 - Existing task-start, task-end, task-break-start, task-break-end, task-extension, and countdown alarms are
   cleared before rebuilding.
 - Completed tasks do not receive future task or break alarms.
 - Disabled extension state prevents task, break, and reminder scheduling.
-- Extended tasks receive a periodic extension tick.
+- Extended tasks receive a periodic extension tick. Storage changes do not
+  postpone a tick that is already pending.
 - Active breaks remain active until ended or until their task is finished;
   extending a break continues its duration and shifts later tasks after
   available whitespace is consumed.

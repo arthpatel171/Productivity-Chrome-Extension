@@ -89,13 +89,13 @@ let calendarInterval;
 let chartInterval;
 let taskBeingEdited;
 let taskEndInputEdited = false;
+let taskFormBaseline = {};
 let taskEditorRemovedBreaks = new Set();
 let newTaskColorFallback;
 let taskColorManuallySelected = false;
 const STORAGE_KEYS = ['notes', 'tasks', 'stopwatch', 'countdown', 'settings', 'calendar'];
 let calendarScrollTop = 0;
 let calendarDay;
-let saving = false;
 const lastSavedJson = {
   notes: '',
   tasks: '',
@@ -162,41 +162,47 @@ async function loadState() {
 
   if (removedInvalidCalendarTasks) await saveSlice('tasks');
 
-  if (taskBeingEdited) {
-    const updated = state.tasks.find(t => t.id === taskBeingEdited.id);
-    if (!updated) {
-      taskBeingEdited = null;
-      $('#task-form').hidden = true;
-    } else {
-      taskBeingEdited = updated;
-      syncTaskFormWithTask(updated);
-    }
-  }
-
   renderAll();
   startClockLoops();
 }
 
-async function saveSlice(key, message) {
-  if (!state || !key) return;
-  saving = true;
-  lastSavedJson[key] = JSON.stringify(state[key]);
-  await chrome.storage.local.set({ [key]: state[key] });
-  saving = false;
-  if (message) setStatus(message);
+const NOTES_SAVE_DELAY = 400;
+let notesSaveTimer = null;
+function saveSlice(key, message) {
+  return saveSlices([key], message);
 }
 
 async function saveSlices(keys, message) {
   if (!state || !Array.isArray(keys)) return;
-  saving = true;
+  if (keys.includes('notes')) {
+    clearTimeout(notesSaveTimer);
+    notesSaveTimer = null;
+  }
   const payload = {};
+  const previousJson = {};
   for (const key of keys) {
+    previousJson[key] = lastSavedJson[key];
     lastSavedJson[key] = JSON.stringify(state[key]);
     payload[key] = state[key];
   }
-  await chrome.storage.local.set(payload);
-  saving = false;
+  try {
+    await chrome.storage.local.set(payload);
+  } catch (error) {
+    console.error('Offline Workspace save error:', error);
+    Object.assign(lastSavedJson, previousJson);
+    setStatus('Save failed: your latest changes are not stored. Export a backup to keep them.');
+    return;
+  }
   if (message) setStatus(message);
+}
+
+// Typing saves once the user pauses, because every save rewrites all notes and images.
+function queueNotesSave() {
+  clearTimeout(notesSaveTimer);
+  notesSaveTimer = setTimeout(() => saveNotes(), NOTES_SAVE_DELAY);
+}
+function flushNotesSave() {
+  if (notesSaveTimer !== null) saveNotes();
 }
 
 async function saveState(message) {
@@ -335,7 +341,7 @@ function renderNotes() {
   $('#new-note').onclick = () => addNote();
   const note = state.notes.find(item => item.id === activeNoteId) || state.notes[0]; activeNoteId = note.id; panel.replaceChildren();
   const heading = document.createElement('div'); heading.className = 'note-heading';
-  const title = document.createElement('input'); title.className = 'note-title'; title.value = note.title; title.setAttribute('aria-label', 'Note title'); title.addEventListener('input', () => { note.title = title.value; renderNotesListOnly(); saveNotes(); });
+  const title = document.createElement('input'); title.className = 'note-title'; title.value = note.title; title.setAttribute('aria-label', 'Note title'); title.addEventListener('input', () => { note.title = title.value; renderNotesListOnly(); queueNotesSave(); });
   const add = button('+ Add Text Box', 'primary add-box-button'); add.addEventListener('click', () => { note.blocks.push(newBlock()); saveNotes(); renderNotes(); }); heading.append(title, add); panel.appendChild(heading);
   const blockList = document.createElement('div'); blockList.className = 'note-block-list';
   note.blocks.forEach((block, index) => blockList.appendChild(createBlock(note, block, index, blockList)));
@@ -368,7 +374,7 @@ function createBlock(note, block, index, blockList) {
   const drag = button('⠿', 'drag-handle'); drag.title = 'Move text box'; drag.setAttribute('aria-label', 'Move text box');
   const article = document.createElement('article'); article.className = `editor-card${block.collapsed ? ' is-collapsed' : ''}`; article.style.width = `${block.width || 100}%`;
   const toolbar = document.createElement('div'); toolbar.className = 'editor-toolbar';
-  const blockTitle = document.createElement('input'); blockTitle.className = 'block-title'; blockTitle.value = block.title || 'Text box'; blockTitle.setAttribute('aria-label', 'Text box title'); blockTitle.addEventListener('input', () => { block.title = blockTitle.value; saveNotes(); });
+  const blockTitle = document.createElement('input'); blockTitle.className = 'block-title'; blockTitle.value = block.title || 'Text box'; blockTitle.setAttribute('aria-label', 'Text box title'); blockTitle.addEventListener('input', () => { block.title = blockTitle.value; queueNotesSave(); });
   const fontFamily = document.createElement('select'); fontFamily.className = 'font-family'; fontFamily.setAttribute('aria-label', 'Font family'); populateFonts(fontFamily, block);
   fontFamily.addEventListener('change', () => { rememberFont(fontFamily.value); applyCommand('fontName', fontFamily.value); block.fontFamily = fontFamily.value; editor.style.fontFamily = fontFamily.value; saveSlices(['notes', 'settings']); });
   const fontSize = document.createElement('input'); fontSize.className = 'font-size-input'; fontSize.type = 'number'; fontSize.min = '1'; fontSize.max = '200'; fontSize.step = '1'; fontSize.value = block.fontSize || 18; fontSize.setAttribute('aria-label', 'Font size in pixels'); fontSize.title = 'Font size in pixels';
@@ -402,7 +408,7 @@ function createBlock(note, block, index, blockList) {
       saveNotes();
     }
   });
-  editor.addEventListener('input', () => { applyTypingShortcut(editor); block.html = editorHtml(editor); block.fontFamily = window.getComputedStyle(editor).fontFamily || block.fontFamily; block.height = editor.scrollHeight; block.customColors = (block.customColors || []).filter(colorValue => block.html.toLowerCase().includes(colorValue.toLowerCase())); saveNotes(); });
+  editor.addEventListener('input', () => { applyTypingShortcut(editor); block.html = editorHtml(editor); block.fontFamily = window.getComputedStyle(editor).fontFamily || block.fontFamily; block.height = editor.scrollHeight; block.customColors = (block.customColors || []).filter(colorValue => block.html.toLowerCase().includes(colorValue.toLowerCase())); queueNotesSave(); });
   editor.addEventListener('blur', () => { block.html = editorHtml(editor); activeEditor = null; saveNotes(); });
   if (block.collapsed) editor.hidden = true; article.append(toolbar, editor); wrapper.append(drag, article); enableBlockDragging(note, block, wrapper, drag, blockList); return wrapper;
 }
@@ -582,7 +588,7 @@ function changeFontSize(block, input, delta) {
   setFontSize(block, input);
 }
 function formatButton(label, title, command) { const item = button(label, 'format-button'); item.title = title; item.setAttribute('aria-label', title); item.addEventListener('mousedown', event => event.preventDefault()); item.addEventListener('click', () => applyCommand(command)); return item; }
-function colorPicker(block, title, command, fallback = null) { const input = document.createElement('input'); input.type = 'color'; input.title = title; input.setAttribute('aria-label', title); input.value = fallback || block.color || state.settings.textColor; input.addEventListener('input', () => { block.color = input.value; block.customColors = [...new Set([...(block.customColors || []), input.value])]; applyCommand(command, input.value); saveNotes(); }); return input; }
+function colorPicker(block, title, command, fallback = null) { const input = document.createElement('input'); input.type = 'color'; input.title = title; input.setAttribute('aria-label', title); input.value = fallback || block.color || state.settings.textColor; input.addEventListener('input', () => { block.color = input.value; block.customColors = [...new Set([...(block.customColors || []), input.value])]; applyCommand(command, input.value); queueNotesSave(); }); return input; }
 function syncToolbar(editor, select, sizeInput) {
   const family = document.queryCommandValue('fontName');
   const option = [...select.options].find(item => item.value.toLowerCase().replaceAll('"', '') === family.toLowerCase().replaceAll('"', ''));
@@ -635,6 +641,7 @@ function updateExtendedTaskEndField() {
   const endInput = form.elements.endTime;
   if (document.activeElement === endInput || document.activeElement === $('#end-am-btn') || document.activeElement === $('#end-pm-btn')) return;
   setTimeFields(form, 'end', new Date(taskEditorEnd(taskBeingEdited)));
+  taskFormBaseline.end = taskFormSnapshot().end;
   updateTaskEditorSummary(new Date(taskBeingEdited.start));
 }
 function taskElapsedEnd(task) {
@@ -989,19 +996,53 @@ function renderTaskEvent(events, task, dayStart, visibleStart, visibleEnd, ancho
   const label = document.createElement('div'); label.className = 'calendar-event-label'; label.innerHTML = `<strong>${escapeHtml(task.title)}</strong><span>${formatClock(new Date(start))} - ${formatClock(new Date(end))}</span>`; event.appendChild(label);
   event.title = task.title; event.tabIndex = 0; event.addEventListener('click', () => editTask(task)); event.addEventListener('keydown', keyboardEvent => { if (keyboardEvent.key === 'Enter' || keyboardEvent.key === ' ') { keyboardEvent.preventDefault(); editTask(task); } }); events.appendChild(event);
 }
-function syncExtendedTasks(source = state) {
-  const current = now(); let changed = false;
-  source.tasks.filter(task => task.status === 'extended').sort((a, b) => new Date(a.end) - new Date(b.end)).forEach(extended => {
-    const extensionEnd = current; const base = new Date(extended.end).getTime();
-    source.tasks.filter(task => task.id !== extended.id && task.status !== 'completed' && !task.delayed && new Date(task.start).getTime() >= base).forEach(task => {
-      const duration = new Date(task.end).getTime() - new Date(task.start).getTime(); const desiredStart = new Date(task.originalStart || task.start).getTime() + Math.max(0, extensionEnd - base);
-      const baseStart = new Date(task.originalStart || task.start);
-      const shiftedStart = new Date(desiredStart);
-      const shiftedEnd = new Date(desiredStart + duration);
-      if (!sameLocalDay(baseStart, shiftedStart) || !sameLocalDay(shiftedStart, shiftedEnd)) return;
-      if (new Date(task.start).getTime() !== desiredStart) { task.originalStart = task.originalStart || task.start; task.originalEnd = task.originalEnd || task.end; task.start = new Date(desiredStart).toISOString(); task.end = new Date(desiredStart + duration).toISOString(); changed = true; }
-    });
+// Moves a task to a new start, keeping its duration and its scheduled break offsets.
+function moveTask(task, newStart) {
+  const delta = newStart - new Date(task.start).getTime();
+  const shift = value => new Date(new Date(value).getTime() + delta).toISOString();
+  task.end = shift(task.end);
+  task.start = new Date(newStart).toISOString();
+  if (Array.isArray(task.breaks)) task.breaks = task.breaks.map(item => ({ ...item, start: shift(item.start), end: shift(item.end) }));
+}
+// True while a task runs past its scheduled end, either working or on a break.
+function isOverrunning(task, current) {
+  return task.status === 'extended' || (task.status === 'paused' && !task.delayed && new Date(task.end).getTime() <= current);
+}
+// Pushes scheduled tasks planned at or after `from` just far enough to start no earlier
+// than `cursor` and not overlap each other. Free time is used up first.
+function pushFollowingTasks(tasks, source, from, cursor) {
+  let changed = false;
+  const startOf = task => new Date(task.start).getTime();
+  const endOf = task => new Date(task.end).getTime();
+  const later = tasks
+    .filter(task => task.id !== source.id && task.status !== 'completed' && !task.delayed && startOf(task) >= from)
+    .sort((a, b) => startOf(a) - startOf(b));
+  for (const task of later) {
+    const start = startOf(task);
+    // Tasks that already started keep their real start time.
+    if (task.status === 'scheduled' && start < cursor) {
+      const newEnd = cursor + endOf(task) - start;
+      if (!sameLocalDay(new Date(start), new Date(cursor)) || !sameLocalDay(new Date(cursor), new Date(newEnd))) break;
+      task.originalStart = task.originalStart || task.start;
+      task.originalEnd = task.originalEnd || task.end;
+      moveTask(task, cursor);
+      changed = true;
+    }
+    cursor = Math.max(cursor, endOf(task));
+  }
+  return changed;
+}
+// Keep these scheduling helpers in sync with the copies in background.js.
+function pushLaterTasks(tasks, current) {
+  let changed = false;
+  tasks.filter(task => isOverrunning(task, current)).sort((a, b) => new Date(a.end) - new Date(b.end)).forEach(source => {
+    const sourceEnd = new Date(source.end).getTime();
+    if (pushFollowingTasks(tasks, source, sourceEnd, Math.max(sourceEnd, current))) changed = true;
   });
+  return changed;
+}
+function syncExtendedTasks(source = state) {
+  const changed = pushLaterTasks(source.tasks, now());
   if (changed) saveTasks();
   return changed;
 }
@@ -1040,6 +1081,7 @@ function editTask(task) {
   $('#delete-task').style.display = 'inline-flex';
   updateTaskEditorSummary(new Date(task.start));
   renderBreakEditor(task);
+  taskFormBaseline = taskFormSnapshot();
   updateExtendedTaskEndField();
   const dynamicActions = $('#task-dynamic-actions');
   dynamicActions.replaceChildren();
@@ -1513,7 +1555,7 @@ function overlaps(start, end, excludeId = null) { return state.tasks.some(task =
 
 function renderLaps() { $('#lap-list').replaceChildren(...state.stopwatch.laps.map((lap, index) => { const item = document.createElement('label'); item.className = 'lap-row'; item.innerHTML = `<span>Lap ${index + 1} · ${formatDuration(lap.elapsed)}</span>`; const input = document.createElement('input'); input.placeholder = 'Description'; input.value = lap.description || ''; input.addEventListener('input', () => { lap.description = input.value; saveStopwatch(); }); item.appendChild(input); return item; })); }
 function formatDuration(milliseconds) { const seconds = Math.max(0, Math.floor(milliseconds / 1000)); return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(value => String(value).padStart(2, '0')).join(':'); }
-function updateStopwatch() { const elapsed = state.stopwatch.elapsed + (state.stopwatch.startedAt ? now() - state.stopwatch.startedAt : 0); $('#stopwatch-display').textContent = formatDuration(elapsed); }
+function updateStopwatch() { const elapsed = state.stopwatch.elapsed + (state.stopwatch.startedAt ? now() - state.stopwatch.startedAt : 0); $('#stopwatch-display').textContent = formatDuration(elapsed); $('#stopwatch-toggle').textContent = state.stopwatch.startedAt ? 'Pause' : (state.stopwatch.elapsed ? 'Resume' : 'Start'); }
 function updateCountdown() { const remaining = state.countdown.endsAt ? Math.max(0, state.countdown.endsAt - now()) : state.countdown.remaining; $('#countdown-display').textContent = formatDuration(remaining); }
 function startClockLoops() {
   clearInterval(stopwatchInterval);
@@ -1749,8 +1791,8 @@ function wireEvents() {
     form.hidden = true;
     renderTasks();
   });
-  $('#stopwatch-toggle').addEventListener('click', () => { if (state.stopwatch.startedAt) { state.stopwatch.elapsed += now() - state.stopwatch.startedAt; state.stopwatch.startedAt = null; $('#stopwatch-toggle').textContent = 'Resume'; } else { state.stopwatch.startedAt = now(); $('#stopwatch-toggle').textContent = 'Pause'; } saveStopwatch(); });
-  $('#stopwatch-reset').addEventListener('click', () => { state.stopwatch = { startedAt: null, elapsed: 0, laps: [] }; $('#stopwatch-toggle').textContent = 'Start'; saveStopwatch(); renderLaps(); updateStopwatch(); });
+  $('#stopwatch-toggle').addEventListener('click', () => { if (state.stopwatch.startedAt) { state.stopwatch.elapsed += now() - state.stopwatch.startedAt; state.stopwatch.startedAt = null; } else { state.stopwatch.startedAt = now(); } updateStopwatch(); saveStopwatch(); });
+  $('#stopwatch-reset').addEventListener('click', () => { state.stopwatch = { startedAt: null, elapsed: 0, laps: [] }; saveStopwatch(); renderLaps(); updateStopwatch(); });
   $('#lap-button').addEventListener('click', () => { const elapsed = state.stopwatch.elapsed + (state.stopwatch.startedAt ? now() - state.stopwatch.startedAt : 0); state.stopwatch.laps.push({ elapsed, description: '' }); saveStopwatch(); renderLaps(); });
   $('#countdown-start').addEventListener('click', () => { if (state.countdown.endsAt) return; const hours = Number($('#countdown-hours').value || 0); const minutes = Number($('#countdown-minutes').value || 0); const seconds = Number($('#countdown-seconds').value || 0); const duration = (hours * 3600 + minutes * 60 + seconds) * 1000; if (duration <= 0) return setStatus('Enter a countdown duration.'); state.countdown = { endsAt: now() + duration, remaining: 0, alarmActive: false, occurrence: crypto.randomUUID(), dismissed: false }; chrome.runtime.sendMessage({ type: 'START_COUNTDOWN', endsAt: state.countdown.endsAt, occurrence: state.countdown.occurrence }); saveCountdown(); });
   $('#countdown-reset').addEventListener('click', () => { state.countdown = { endsAt: null, remaining: 0, alarmActive: false, occurrence: null, dismissed: false }; chrome.runtime.sendMessage({ type: 'RESET_COUNTDOWN' }); saveCountdown(); updateCountdown(); });
@@ -1796,17 +1838,37 @@ async function importCategory(event, category) {
   renderAll();
 }
 
+function taskFormSnapshot() {
+  const form = $('#task-form');
+  const rows = [...form.querySelectorAll('.task-break-row')].map(row =>
+    [...row.querySelectorAll('[data-break-field]')].map(field => field.value || field.textContent).join(' '));
+  return {
+    title: form.elements.title.value,
+    color: form.elements.color.value,
+    start: `${form.elements.startTime.value} ${form.elements.startPeriod.value}`,
+    end: `${form.elements.endTime.value} ${form.elements.endPeriod.value}`,
+    breaks: JSON.stringify([rows, [...taskEditorRemovedBreaks]])
+  };
+}
+// Applies an outside change to the open editor without touching fields the user has edited.
 function syncTaskFormWithTask(task) {
   const form = $('#task-form');
   if (!form || form.hidden) return;
-  taskEndInputEdited = false;
-  taskEditorRemovedBreaks = new Set();
-  form.elements.title.value = task.title || '';
-  form.elements.color.value = task.color || '#A855F7';
+  const before = taskFormSnapshot();
+  const edited = Object.keys(before).filter(key => before[key] !== taskFormBaseline[key]);
+  if (!edited.includes('title')) form.elements.title.value = task.title || '';
+  if (!edited.includes('color')) form.elements.color.value = task.color || '#A855F7';
   syncTaskColorPicker();
-  setTimeFields(form, 'start', new Date(task.start));
-  setTimeFields(form, 'end', new Date(taskEditorEnd(task)));
-  renderBreakEditor(task);
+  if (!edited.includes('start')) setTimeFields(form, 'start', new Date(task.start));
+  taskEndInputEdited = edited.includes('end');
+  if (!taskEndInputEdited) setTimeFields(form, 'end', new Date(taskEditorEnd(task)));
+  if (!edited.includes('breaks')) {
+    taskEditorRemovedBreaks = new Set();
+    renderBreakEditor(task);
+  }
+  const previousBaseline = taskFormBaseline;
+  taskFormBaseline = taskFormSnapshot();
+  edited.forEach(key => { taskFormBaseline[key] = previousBaseline[key]; });
   updateTaskEditorSummary(new Date(task.start));
   updateExtendedTaskEndField();
   const dynamicActions = $('#task-dynamic-actions');
@@ -1977,10 +2039,6 @@ function handleStorageChanges(changes) {
       state.stopwatch = newStopwatch;
       updateStopwatch();
       renderLaps();
-      const toggleBtn = $('#stopwatch-toggle');
-      if (toggleBtn) {
-        toggleBtn.textContent = state.stopwatch.startedAt ? 'Pause' : (state.stopwatch.elapsed ? 'Resume' : 'Start');
-      }
     }
   }
 
@@ -2018,7 +2076,8 @@ function handleStorageChanges(changes) {
   if (changes.notes?.newValue) {
     const newNotes = changes.notes.newValue;
     const newJson = JSON.stringify(newNotes);
-    if (resizingEditorImage) return;
+    // Unsaved local typing is newer than this change and is about to be stored.
+    if (resizingEditorImage || notesSaveTimer !== null) return;
     if (newJson !== lastSavedJson.notes) {
       lastSavedJson.notes = newJson;
       state.notes = Array.isArray(newNotes) && newNotes.length ? newNotes : clone(DEFAULT_STATE.notes);
@@ -2034,9 +2093,16 @@ if (typeof document !== 'undefined') {
   wireEvents();
   loadState();
   chrome.storage.onChanged.addListener(handleStorageChanges);
+  // Storage events keep state current, so focus only refreshes time-based displays.
+  // Reloading here would reset the open note and discard unsaved task edits.
   window.addEventListener('focus', () => {
-    loadState();
+    if (!state) return;
+    renderTasks();
+    updateStopwatch();
+    updateCountdown();
   });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flushNotesSave(); });
+  window.addEventListener('pagehide', flushNotesSave);
 } else if (typeof module !== 'undefined' && module.exports) {
   // Node test entry point: expose the pure scheduling helpers without starting the UI.
   module.exports = { delayedAnchors, syncExtendedTasks, taskElapsedWindow, taskCreationStatus, effectiveNow, taskActivityForDay, mergeTaskDurations, randomStandardColor, previousTaskColor, newTaskColorForTitle, taskBreaks, taskBreakEntries, taskDisplayEnd, taskEditorEnd, taskEditorSavedEnd, splitElapsedBreaks, removeLoggedBreaks, setCompletedTaskEnd, breakAmPmDefaults, parseTimeOnDate, normalizeClockInput, shortestEndPeriod, formatDuration, formatElapsedDuration, calendarAxisLabel, isSingleDayTask };

@@ -28,13 +28,16 @@ const isSingleDayTask = task => {
 const ICON_URL = 'icon-128.png';
 
 chrome.runtime.onInstalled.addListener(() => {
-  scheduleAllTasks().catch(reportBackgroundError);
-  checkMissedTasks().catch(reportBackgroundError);
+  initialize().catch(reportBackgroundError);
 });
 chrome.runtime.onStartup.addListener(() => {
-  scheduleAllTasks().catch(reportBackgroundError);
-  checkMissedTasks().catch(reportBackgroundError);
+  initialize().catch(reportBackgroundError);
 });
+async function initialize() {
+  // Scheduling removes tasks left over from earlier days, so it must finish first.
+  await scheduleAllTasks();
+  await checkMissedTasks();
+}
 chrome.storage.onChanged.addListener(changes => {
   if (changes.tasks || changes.settings || changes.countdown || changes.todoState) {
     const timeOverrideChanged = changes.settings &&
@@ -88,14 +91,19 @@ async function getState() {
     settings = result.todoState.settings;
     countdown = result.todoState.countdown;
   }
-  tasks = Array.isArray(tasks) ? tasks.filter(isSingleDayTask) : [];
+  const today = new Date().setHours(0, 0, 0, 0);
+  const validTasks = Array.isArray(tasks) ? tasks.filter(isSingleDayTask) : [];
+  tasks = validTasks.filter(task => new Date(task.start).getTime() >= today);
+  const hasPastDayTasks = tasks.length !== validTasks.length;
   settings = settings || {};
   settings = { ...settings, silentNotifications: settings.silentNotifications ?? settings.enabled === false };
   countdown = countdown || { endsAt: null };
-  return { tasks, settings, countdown };
+  return { tasks, settings, countdown, hasPastDayTasks };
 }
 async function scheduleAllTasks() {
   const state = await getState();
+  // The midnight alarm is missed when the browser is closed, so catch up here.
+  if (state.hasPastDayTasks) await clearCalendarTasks();
   const current = effectiveNow(state.settings);
   const timeOverrideEnabled = state.settings.timeOverride?.enabled === true;
   const countdown = state.countdown || {};
@@ -108,13 +116,17 @@ async function scheduleAllTasks() {
   }
   const currentTasks = state.tasks || [];
   const alarms = await chrome.alarms.getAll();
+  const needsTick = state.settings.silentNotifications !== true && !timeOverrideEnabled && currentTasks.some(task => isOverrunning(task, current));
+  // A pending tick is kept: the open workspace saves every 30 seconds while tasks are
+  // being pushed, and re-arming on each save would stop the tick from ever firing.
+  const tickPending = alarms.some(alarm => alarm.name === TASK_TICK);
   await Promise.all(alarms.filter(alarm =>
     alarm.name.startsWith('task-start-') ||
     alarm.name.startsWith('task-end-') ||
     alarm.name.startsWith('task-break-start-') ||
     alarm.name.startsWith('task-break-end-') ||
     alarm.name === COUNTDOWN_ALARM ||
-    alarm.name === TASK_TICK ||
+    (alarm.name === TASK_TICK && !needsTick) ||
     alarm.name === MIDNIGHT_CLEANUP
   ).map(alarm => chrome.alarms.clear(alarm.name)));
 
@@ -164,7 +176,7 @@ async function scheduleAllTasks() {
   }
   // Chrome clamps repeating alarms below 30 minutes, so the extension tick is a
   // self-re-arming one-shot instead of a 1-minute repeating alarm.
-  if (state.tasks?.some(task => task.status === 'extended')) await chrome.alarms.create(TASK_TICK, { when: Date.now() + 60 * 1000 });
+  if (needsTick && !tickPending) await chrome.alarms.create(TASK_TICK, { when: Date.now() + 60 * 1000 });
   if (state.countdown?.endsAt > Date.now()) await chrome.alarms.create(COUNTDOWN_ALARM, { when: state.countdown.endsAt });
   await pruneStaleNotifications(state);
 }
@@ -187,8 +199,11 @@ async function handleAlarm(alarm) {
   if (clockState.settings.timeOverride?.enabled) return;
   if (alarm.name === TASK_TICK) {
     const state = await getState();
-    if (shiftExtendedTasks(state)) await chrome.storage.local.set({ tasks: state.tasks });
-    if ((state.tasks || []).some(task => task.status === 'extended')) {
+    const shifted = pushLaterTasks(state.tasks, effectiveNow(state.settings));
+    const reached = markReachedStarts(state);
+    if (shifted || reached.length) await chrome.storage.local.set({ tasks: state.tasks });
+    for (const task of reached) await showTaskNotification(task, 'start');
+    if (state.tasks.some(task => isOverrunning(task, Date.now()))) {
       await chrome.alarms.create(TASK_TICK, { when: Date.now() + 60 * 1000 });
     }
     return;
@@ -219,12 +234,12 @@ async function handleAlarm(alarm) {
     }
 
     if (kind === 'end' || kind === 'snooze') {
-      // Notification only appears if the task is not completed and not delayed
-      if (['active', 'extended', 'paused', 'running', 'in-progress'].includes(task.status) && !task.delayed) {
+      // Only alert while the user is actually on a break
+      if (task.status === 'paused' && !task.delayed) {
         await showBreakNotification(task, breakTime, 'end');
         // Chrome clamps repeating alarms below 30 minutes, so every snooze firing
         // re-arms the next 5-minute one-shot alert until the user clicks Resume.
-        if (kind === 'snooze' && task.status === 'paused') {
+        if (kind === 'snooze') {
           await chrome.alarms.create(BREAK_SNOOZE_ALARM(task.id, breakTime), { when: Date.now() + 5 * 60 * 1000 });
         }
       }
@@ -253,23 +268,14 @@ async function handleAlarm(alarm) {
   await chrome.storage.local.set({ tasks: state.tasks });
   await showTaskNotification(task, match[1]);
 }
+// Keeps only tasks from today onward. scheduleAllTasks then clears the removed tasks'
+// alarms and notifications.
 async function clearCalendarTasks() {
-  const tasks = (await getState()).tasks || [];
+  const { tasks } = await getState();
   await chrome.storage.local.set({
-    tasks: [],
+    tasks,
     calendar: { visibleEnd: 1440, visibleStartUserSet: false, visibleEndDay: null }
   });
-  const alarms = await chrome.alarms.getAll();
-  await Promise.all(alarms.filter(alarm =>
-    alarm.name.startsWith('task-start-') || alarm.name.startsWith('task-end-') ||
-    alarm.name.startsWith('task-break-start-') || alarm.name.startsWith('task-break-end-') ||
-    alarm.name.startsWith('task-break-snooze-') || alarm.name === TASK_TICK
-  ).map(alarm => chrome.alarms.clear(alarm.name)));
-  await Promise.all(tasks.flatMap(task => [
-    chrome.notifications.clear(TASK_NOTIFICATION(task.id, 'start')),
-    chrome.notifications.clear(TASK_NOTIFICATION(task.id, 'end')),
-    clearTaskBreakNotifications(task.id)
-  ]));
 }
 
 async function checkMissedTasks() {
@@ -309,27 +315,75 @@ async function checkMissedTasks() {
   await chrome.storage.local.set({ tasks: state.tasks });
 }
 
-function shiftExtendedTasks(state) {
-  const extended = (state.tasks || []).filter(task => task.status === 'extended').sort((a, b) => new Date(a.end) - new Date(b.end));
-  const current = effectiveNow(state.settings);
+// Moves a task to a new start, keeping its duration and its scheduled break offsets.
+function moveTask(task, newStart) {
+  const delta = newStart - new Date(task.start).getTime();
+  const shift = value => new Date(new Date(value).getTime() + delta).toISOString();
+  task.end = shift(task.end);
+  task.start = new Date(newStart).toISOString();
+  if (Array.isArray(task.breaks)) task.breaks = task.breaks.map(item => ({ ...item, start: shift(item.start), end: shift(item.end) }));
+}
+// True while a task runs past its scheduled end, either working or on a break.
+function isOverrunning(task, current) {
+  return task.status === 'extended' || (task.status === 'paused' && !task.delayed && new Date(task.end).getTime() <= current);
+}
+// Pushes scheduled tasks planned at or after `from` just far enough to start no earlier
+// than `cursor` and not overlap each other. Free time is used up first.
+function pushFollowingTasks(tasks, source, from, cursor) {
   let changed = false;
-  extended.forEach(source => {
+  const startOf = task => new Date(task.start).getTime();
+  const endOf = task => new Date(task.end).getTime();
+  const later = tasks
+    .filter(task => task.id !== source.id && task.status !== 'completed' && !task.delayed && startOf(task) >= from)
+    .sort((a, b) => startOf(a) - startOf(b));
+  for (const task of later) {
+    const start = startOf(task);
+    // Tasks that already started keep their real start time.
+    if (task.status === 'scheduled' && start < cursor) {
+      const newEnd = cursor + endOf(task) - start;
+      if (!sameLocalDay(new Date(start), new Date(cursor)) || !sameLocalDay(new Date(cursor), new Date(newEnd))) break;
+      task.originalStart = task.originalStart || task.start;
+      task.originalEnd = task.originalEnd || task.end;
+      moveTask(task, cursor);
+      changed = true;
+    }
+    cursor = Math.max(cursor, endOf(task));
+  }
+  return changed;
+}
+// Keep these scheduling helpers in sync with the copies in app.js.
+function pushLaterTasks(tasks, current) {
+  let changed = false;
+  tasks.filter(task => isOverrunning(task, current)).sort((a, b) => new Date(a.end) - new Date(b.end)).forEach(source => {
     const sourceEnd = new Date(source.end).getTime();
-    state.tasks.filter(task => task.id !== source.id && task.status !== 'completed' && !task.delayed && new Date(task.start).getTime() >= sourceEnd).forEach(task => {
-      const baseStart = new Date(task.originalStart || task.start).getTime();
-      const baseEnd = new Date(task.originalEnd || task.end).getTime();
-      const desiredStart = baseStart + Math.max(0, current - sourceEnd);
-      if (!sameLocalDay(new Date(baseStart), new Date(desiredStart)) || !sameLocalDay(new Date(desiredStart), new Date(desiredStart + (baseEnd - baseStart)))) return;
-      if (new Date(task.start).getTime() !== desiredStart) {
-        task.originalStart = task.originalStart || task.start;
-        task.originalEnd = task.originalEnd || task.end;
-        task.start = new Date(desiredStart).toISOString();
-        task.end = new Date(desiredStart + (baseEnd - baseStart)).toISOString();
-        changed = true;
-      }
-    });
+    if (pushFollowingTasks(tasks, source, sourceEnd, Math.max(sourceEnd, current))) changed = true;
   });
   return changed;
+}
+
+// Starts a scheduled task now: its times and breaks move to the actual start, so waiting
+// time is never counted as work, and tasks it would now overlap are pushed back.
+function beginScheduledTask(tasks, task, current) {
+  const plannedStart = new Date(task.start).getTime();
+  if (plannedStart === current) return;
+  task.originalStart = task.originalStart || task.start;
+  task.originalEnd = task.originalEnd || task.end;
+  moveTask(task, current);
+  const dayEnd = new Date(current).setHours(23, 59, 59, 999);
+  if (new Date(task.end).getTime() > dayEnd) {
+    task.end = new Date(dayEnd).toISOString();
+    task.breaks = (task.breaks || []).filter(item => new Date(item.start).getTime() < dayEnd)
+      .map(item => ({ ...item, end: new Date(Math.min(new Date(item.end).getTime(), dayEnd)).toISOString() }));
+  }
+  pushFollowingTasks(tasks, task, plannedStart, new Date(task.end).getTime());
+}
+
+// Marks and returns scheduled tasks whose start time has arrived without an alert.
+function markReachedStarts(state) {
+  const current = effectiveNow(state.settings);
+  const reached = state.tasks.filter(task => task.status === 'scheduled' && !task.delayed && !task.reminded?.start && new Date(task.start).getTime() <= current);
+  reached.forEach(task => { task.reminded = { ...(task.reminded || {}), start: true }; });
+  return reached;
 }
 
 async function showCountdownNotification() {
@@ -549,14 +603,17 @@ async function handleMessage(message) {
         .map(a => chrome.alarms.clear(a.name)));
       await clearTaskBreakNotifications(task.id);
     }
+    if (message.action === 'extend' && task.status === 'paused') {
+      // Extending during a break keeps the break running and any snooze armed.
+      pushLaterTasks(state.tasks, effectiveNow(state.settings));
+      await chrome.storage.local.set({ tasks: state.tasks });
+      await chrome.notifications.clear(TASK_NOTIFICATION(task.id, 'end'));
+      await scheduleAllTasks();
+      return;
+    }
     if (message.action === 'extend') { task.status = 'extended'; task.delayed = false; }
     if (message.action === 'start') {
-      const current = effectiveNow(state.settings);
-      if (new Date(task.end).getTime() <= current) {
-        const duration = Math.max(60000, new Date(task.end).getTime() - new Date(task.start).getTime());
-        task.start = new Date(current).toISOString();
-        task.end = new Date(current + duration).toISOString();
-      }
+      if (task.status === 'scheduled') beginScheduledTask(state.tasks, task, effectiveNow(state.settings));
       task.status = 'active'; task.delayed = false; task.reminded = { ...(task.reminded || {}), start: true };
     }
     if (message.action === 'pause' && ['active', 'extended'].includes(task.status)) {
@@ -576,10 +633,12 @@ async function handleMessage(message) {
       await clearTaskBreakNotifications(task.id);
     }
     if (message.action === 'delay') { task.delayed = true; task.reminded = { ...(task.reminded || {}), start: true }; }
-    if (message.action === 'extend') shiftExtendedTasks(state);
+    if (message.action === 'extend') pushLaterTasks(state.tasks, effectiveNow(state.settings));
+    const reached = ['extend', 'finish'].includes(message.action) ? markReachedStarts(state) : [];
     await chrome.storage.local.set({ tasks: state.tasks });
     await clearTaskNotifications(task.id);
     await scheduleAllTasks();
+    for (const item of reached) await showTaskNotification(item, 'start');
   }
 }
 

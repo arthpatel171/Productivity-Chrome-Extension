@@ -3,7 +3,7 @@
   "name": "Offline Workspace",
   "version": "2.1.0",
   "description": "An offline notes, calendar, and time-management workspace",
-  "permissions": ["storage", "alarms", "notifications"],
+  "permissions": ["storage", "unlimitedStorage", "alarms", "notifications"],
   "icons": {
     "16": "icon-16.png",
     "32": "icon-32.png",

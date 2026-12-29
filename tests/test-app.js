@@ -349,15 +349,23 @@ scenario('Completing a task trims breaks at its end and treats later time as whi
 scenario('syncExtendedTasks: extended task pushes later tasks and leaves delayed ones alone', () => {
   const nowMs = Date.now();
   const extended = { id: 'e', status: 'extended', start: iso(startOfToday() + HOUR), end: iso(nowMs - 10 * MIN), breaks: [] };
-  const later = { id: 'l', status: 'scheduled', start: iso(nowMs + 30 * MIN), end: iso(nowMs + 40 * MIN), breaks: [] };
+  const later = { id: 'l', status: 'scheduled', start: iso(nowMs - 5 * MIN), end: iso(nowMs + 5 * MIN), breaks: [{ start: iso(nowMs), end: iso(nowMs + 2 * MIN) }] };
+  const next = { id: 'n', status: 'scheduled', start: iso(nowMs + 6 * MIN), end: iso(nowMs + 16 * MIN), breaks: [] };
+  const distant = { id: 'd', status: 'scheduled', start: iso(nowMs + 60 * MIN), end: iso(nowMs + 70 * MIN), breaks: [] };
+  const distantStart = distant.start;
   const backlog = { id: 'b', status: 'scheduled', delayed: true, start: iso(nowMs + 30 * MIN), end: iso(nowMs + 35 * MIN), breaks: [] };
   const laterStart = later.start;
   const backlogStart = backlog.start;
-  const state = { tasks: [extended, later, backlog] };
+  const state = { tasks: [extended, later, next, distant, backlog] };
 
   const changed = app.syncExtendedTasks(state);
   assert.equal(changed, true);
-  closeTo(new Date(later.start).getTime(), nowMs + 40 * MIN, 3000, 'later task pushed by the extension');
+  closeTo(new Date(later.start).getTime(), nowMs, 3000, 'later task pushed to the end of the extension');
+  assert.equal(new Date(later.breaks[0].start) - new Date(later.start), 5 * MIN, 'break keeps its offset from the task start');
+  assert.equal(new Date(later.breaks[0].end) - new Date(later.breaks[0].start), 2 * MIN, 'break keeps its duration');
+  assert.equal(next.start, later.end, 'the following task is pushed only enough to avoid an overlap');
+  assert.equal(new Date(next.end) - new Date(next.start), 10 * MIN, 'duration preserved');
+  assert.equal(distant.start, distantStart, 'free time absorbs the rest of the extension');
   assert.equal(later.originalStart, laterStart, 'original schedule preserved');
   assert.equal(state.tasks.find(t => t.id === 'b').start, backlogStart, 'delayed backlog keeps its own sliding slot, untouched by push-back');
 });
@@ -410,7 +418,7 @@ scenario('calendarAxisLabel: calendar ends at the final minute of the local day'
 scenario('manifest: MV3, notification-capable, and touches no websites', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'manifest.json'), 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  for (const permission of ['storage', 'alarms', 'notifications']) {
+  for (const permission of ['storage', 'unlimitedStorage', 'alarms', 'notifications']) {
     assert.ok(manifest.permissions.includes(permission), `permission ${permission} required`);
   }
   assert.equal(manifest.host_permissions, undefined, 'no website access');
