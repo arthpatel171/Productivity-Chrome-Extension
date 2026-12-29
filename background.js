@@ -479,6 +479,7 @@ async function handleMessage(message) {
       return;
     }
     if (message.action === 'finish') {
+      if (!isStarted(task)) return;
       const endedAt = new Date(effectiveNow(state.settings)).toISOString();
       if (task.status === 'paused' && task.pausedAt) {
         task.actualBreaks = [...(task.actualBreaks || []), { start: task.pausedAt, end: endedAt }];

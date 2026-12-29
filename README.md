@@ -1,74 +1,114 @@
-# Productivity-Chrome-Extension
+# Offline Workspace
 
-Offline workspace for scheduling tasks, tracking time, and organizing notes-all stored locally in your browser.
+Offline Workspace is a Chrome and Edge extension for planning your day and seeing where the time went. It combines a daily calendar, work and break tracking, rich-text notes, a stopwatch, and a countdown timer in one place. Your data stays in your browser, and there is no account.
+
+It is built around **today**: you plan tasks, start them when you actually begin, take breaks, and finish them. The calendar adjusts as the day changes, and the Activity Breakdown shows how much time you really spent on each task.
 
 ## Features
 
-- Create, edit, complete, and delete scheduled tasks
-- Add breaks to task schedules
-- Monitor active tasks and view task time by calendar and color\
-- Get insight of how you spent your day
-- Track elapsed time with a stopwatch and laps
-- Run countdown timers
-- Create rich-text notes with multiple text boxes
-- Paste and resize images inside notes
-- Reorder text boxes
-- Browser notifications and task reminders
-- Import and export workspace data
-- Light and dark themes
-- Fully local storage with no account required
+**Calendar and tasks**
+
+- Plan today's tasks with a title, color, start and end time, and optional breaks.
+- Pause, resume, extend, delay, and finish tasks.
+- Later tasks move back automatically when the current one runs over. Free time is used up first.
+- See actual work and break time in the Activity Breakdown chart, updated every second.
+
+**Notes**
+
+- Keep multiple notes, each made of text boxes you can reorder and collapse.
+- Format selected text with fonts, sizes, colors, highlights, bold, italic, underline, and lists.
+- Paste and resize images.
+
+**Time tools**
+
+- Stopwatch with laps and lap descriptions.
+- Countdown timer that finishes even when the workspace is closed, as long as the browser is running.
+
+**Everywhere**
+
+- Browser notifications for tasks, breaks, and timers, with a silent mode.
+- Quick controls in the toolbar popup.
+- Import and export as JSON.
+- Dark and light themes.
+
+> **Tasks are cleared every day.** The calendar holds only the current day and resets at midnight. To keep a record, use **Import/Export > Export schedules** before then. Notes, timers, and settings are not cleared.
 
 ## Installation
 
+Requires desktop Chrome or Edge.
+
 1. Download or clone this repository.
-2. Open `chrome://extensions` in Google Chrome or `edge://extensions` Microsoft Edge.
-3. Enable **Developer mode**.
-4. Select **Load unpacked**.
-5. Choose the project folder.
-6. Open the extension from the browser toolbar.
+2. Open `chrome://extensions` in Chrome or `edge://extensions` in Edge.
+3. Turn on **Developer mode**.
+4. Select **Load unpacked** and choose the project folder.
+5. Click the extension's toolbar icon, then **Open workspace**.
+
+If the workspace is already open in any browser window, **Open workspace** switches to it. This needs version 116 or newer; older versions open a new tab.
 
 ## Usage
 
-- Use **Calendar** to schedule and manage tasks.
-- Use **Notes** to create and format text boxes or paste images.
-- Use **Time tools** to use the stopwatch and countdown timer.
-- Use **Import/Export** to back up or restore workspace data.
+### Plan and track tasks
 
-## Notifications
+1. In **Calendar**, select **+ New task**, then enter a title, start time, and end time.
+2. A task that starts now begins right away. A later task sends a notification when it is due.
+3. Click a task on the calendar to edit or delete it. Once a task has started, you can also pause or finish it. The popup also has **Take a Break**, **Resume**, and **Finish task**.
 
-- **Timer**: a notification appears when a countdown reaches 00:00:00; **Dismiss** ends that alert.
-- **Task start**: tasks scheduled for a later start alert when their start time arrives with **Start now** and **Delay**. A delayed task stays scheduled and slides down the timeline until you start it manually, without recurring popups.
-- **Task finish**: when a started task's finish time passes and it is unfinished (including while on a break), a notification offers **Extend** (the task keeps growing, using up free time before it pushes later tasks and their breaks back) and **Finish**, without recurring popups.
-- **Breaks**: at a scheduled break start, **Begin** or **Cancel** (Cancel removes that break); at the break end, if you are on a break, **Resume** or **Snooze** (Snooze repeats the alert every 5 minutes until you resume).
-- **Overdue tasks**: a scheduled task you never started moves to after the task you are working on and alerts again at its new time.
-- Turn alerts off with the **Silent notifications** toggle in the browser action popup. Scheduling and timers keep running.
+Times can be typed quickly: `546` becomes `5:46`, and `3` becomes `3:00`.
 
-## Privacy and Storage
+### Notifications
 
-This extension stores notes, tasks, timers, and settings in Chrome's local extension storage. It does not require an account or send workspace data to a server.
+| When | Choices |
+| --- | --- |
+| A task is due to start | **Start now**, or **Delay** until you start it from the popup |
+| A started task reaches its end time | **Extend** to keep going, or **Finish** |
+| A scheduled break begins | **Begin** the break, or **Cancel** to remove it |
+| A scheduled break ends while you are on a break | **Resume** work, or **Snooze** for 5 minutes |
+| The countdown reaches zero | **Dismiss** |
+
+- Starting a task late moves its times and breaks to the moment you start, so waiting is never counted as work.
+- A task you never started moves to after the one you are working on and alerts again at its new time.
+- **Silent notifications** in the popup hides alerts. Scheduling and timers keep running.
+
+## Privacy
+
+Notes, tasks, timers, and settings are stored in the browser's local extension storage and are not sent to a server. The extension cannot read or change the websites you visit.
+
+The extension works fully offline. Its fonts are included, and its security policy blocks its pages from connecting to the internet.
+
+| Permission | Why it is needed |
+| --- | --- |
+| `storage` | Save your workspace in the browser |
+| `unlimitedStorage` | Keep saving notes that contain large images |
+| `alarms` | Run timers and task reminders while the workspace is closed |
+| `notifications` | Show reminders |
 
 ## Development
 
-Load the repository as an unpacked extension after making changes. Reload the extension from `chrome://extensions` to test updated code.
+The extension is plain HTML, CSS, and JavaScript on Manifest V3, with no build step or dependencies. After changing the code, reload the extension from the extensions page.
 
-### Automated tests
+| File | Purpose |
+| --- | --- |
+| `app.html`, `app.js`, `styles.css` | Workspace: calendar, notes, and time tools |
+| `popup.html`, `popup.js` | Toolbar popup |
+| `background.js` | Service worker: alarms, notifications, and task actions |
+| `scheduling.js` | Scheduling rules shared by all three |
+| `fonts/` | Bundled Inter and JetBrains Mono fonts |
+| `tests/` | Automated tests |
 
-The notification and scheduling logic is covered by an offline test suite that needs no browser and no dependencies:
+Run the tests with Node.js; no browser is needed:
 
 ```
 node tests/run-tests.js
 ```
 
-(or `npm test`). The harness loads `background.js` into a sandbox with fake Chrome storage/alarm/notification APIs and a virtual clock, then drives every scenario from `browsernotificationrequirements.md`: timer alerts at zero, task start (Start now / Delay), finish (Extend / Finish), break Begin / Cancel / Resume, 5-minute snooze repetition, missed alerts after a browser restart, stale-alert cleanup, silent mode, and night rollover. Shared scheduling rules live in `scheduling.js`. That file and `app.js` expose their pure helpers (`resolveOverlaps`, `delayedAnchors`, etc.) for unit testing without the DOM; the browser build is unaffected.
+The tests run `background.js` against simulated Chrome APIs and a virtual clock, and check the scheduling and helper functions directly.
 
-## Technologies
+Detailed behavior is described in:
 
-- HTML
-- CSS
-- JavaScript
-- Chrome Extension Manifest V3
-- Chrome Storage, Alarm, and Notification APIs
+- [requirements.md](requirements.md): workspace, scheduling, and storage
+- [browsernotificationrequirements.md](browsernotificationrequirements.md): notifications
+- [extensionpopuprequirements.md](extensionpopuprequirements.md): toolbar popup
 
 ## License
 
-This project is licensed under the MIT License - see the LICENSE file for details.
+MIT. See [LICENSE](LICENSE). The bundled fonts use the SIL Open Font License; their licenses are in [fonts/](fonts/).

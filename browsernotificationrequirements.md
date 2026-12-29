@@ -1,75 +1,83 @@
 # Browser Notification Requirements
 
-Only the Time tools and Calendar sections can trigger system notifications.
-Notifications are delivered by the browser and do not require access to any
-website or injection into the active page. The browser action popup is a
-separate surface that the user opens manually.
+Notifications tell the user when a task, break, or countdown needs a decision,
+even when the workspace is closed. This document defines when they appear and what
+their buttons do. Scheduling rules are in [`requirements.md`](./requirements.md),
+and the toolbar popup is covered in
+[`extensionpopuprequirements.md`](./extensionpopuprequirements.md).
 
-## Time tools
+## 1. General rules
 
-- A timer notification is triggered only when a countdown reaches `00:00:00`.
-- Stopwatch state does not trigger a notification.
-- The timer notification displays **Timer complete** and provides a **Dismiss**
-  button.
-- Dismissing the notification ends that timer alert occurrence.
+- Only countdowns, tasks, and scheduled breaks trigger notifications. The
+  stopwatch and notes never do.
+- Notifications use the browser's notification system. They need no website access
+  and nothing is injected into pages.
+- Notifications stay visible until the user acts on or closes them, where the
+  operating system allows it.
+- Only **Snooze** repeats a notification at a fixed interval.
+- Clicking the body of a task or break notification opens the workspace, or
+  switches to it if it is already open. Clicking the body of the countdown
+  notification dismisses it.
+- A notification that no longer applies is removed, for example when its task is
+  finished, deleted, delayed, or moved to a later time.
 
-No other Time tools condition can trigger a popup.
+### Silent notifications
 
-## Calendar task start
+- Turning on **Silent notifications** in the popup removes visible notifications
+  and prevents new ones.
+- Alarms, countdowns, and task shifting continue to run.
 
-- A task scheduled for a later start time triggers a system notification when its scheduled
-  start time arrives.
-- The notification displays the task title.
-- The notification provides **Begin** and **Delay** buttons.
-- **Begin** changes the task to active and begins actual work tracking.
-- **Delay** does not start the task. The task remains scheduled, and its
-  start, end, and scheduled break times move together until the user starts it
-  manually.
-- A delayed task produces no further task notifications until it is started
-  manually. Starting it schedules its future task and break notifications
-  relative to the updated timeline.
-- Delaying a task does not create a recurring popup at a fixed interval.
+### Missed notifications
 
-## Calendar task finish
+- At browser startup, the extension shows notifications that came due while the
+  browser was closed: a task start, a task finish, a scheduled break still in
+  progress, a scheduled break end during an ongoing break, or a completed countdown.
+- Tasks from earlier days are removed first and never notify.
 
-- When a task's effective finish time is reached and it is unfinished, a system
-  notification appears.
-- The notification displays the task title.
-- The notification provides **Finish** and **Extend** buttons.
-- **Finish** completes the task at the current time. If an actual break is
-  active, the break ends at the same time.
-- **Extend** preserves the current phase: active work continues to count as
-  work, while an active break continues to count as break time.
-- Extension first consumes available whitespace. Later tasks are shifted only
-  when the extension reaches their effective start time. Their durations and
-  scheduled break offsets are preserved.
-- Extension and task shifts stop at the local date boundary. Calendar tasks are
-  cleared at midnight, or at the next browser startup if the browser was closed.
-- If a shifted task's effective start time has arrived, its start notification
-  is sent immediately unless that task was started or delayed.
-- Extending a task does not create recurring popups at a fixed interval.
+## 2. Countdown
 
-## Scheduled task breaks
+- Appears when a countdown reaches `00:00:00`.
+- Shows **Timer complete** with a **Dismiss** button.
+- **Dismiss** ends that alert.
 
-- When a scheduled break start time arrives for an active task, a system notification appears.
-- The break start notification displays the text **It's time to take a break**.
-- The break start notification provides **Begin** and **Cancel** buttons.
-  - **Begin** starts an actual break and pauses work tracking.
-  - **Cancel** does not start the break and removes that break from the task schedule.
-- A scheduled break is not counted as actual break time until it is begun.
-- If a manual break is already active when a scheduled break begins, suppress
-  the scheduled break-start notification and do not create a second or
-  overlapping actual break.
-- When a scheduled break end time arrives while its actual break is active, a
-  notification appears displaying **Time to resume [Task Name]** with **End**
-  and **Extend** buttons.
-  - **End** closes the actual break at the current time and resumes work.
-  - **Extend** keeps the break active; the break continues to grow and later
-    tasks are shifted as the extension consumes whitespace.
-- If the break was never begun or has already ended, no break-end notification
-  appears.
-- If the task's finish time arrives while a break is active, the task-finish
-  notification offers **Finish** and **Extend**. Finishing closes both task
-  and break; extending keeps the break active.
-- A break notification must not create overlapping break intervals or count a
-  scheduled interval and its actual pause twice.
+## 3. Task start
+
+- Appears when a scheduled task's start time arrives. The title is the task title.
+- **Start now** makes the task active. Its start, end, and scheduled breaks move to
+  the moment it is started, keeping its duration.
+- **Delay** leaves the task unstarted. It sends no more notifications until the
+  user starts it from the popup.
+- If an unstarted task is moved to a future time, it notifies again at that time.
+- If it is pushed minute by minute behind a task that is running over, it does not
+  notify again each time it moves.
+
+## 4. Task finish
+
+- Appears when a started task reaches its scheduled end unfinished, including while
+  the user is on a break. The title is the task title.
+- **Extend** closes the notification and lets the task continue. Work keeps counting
+  as work, and an active break stays active and keeps counting as a break.
+- **Finish** completes the task at the current time and ends any active break at the
+  same moment.
+- A task keeps running over until it is finished, even if the notification is
+  ignored.
+
+## 5. Scheduled breaks
+
+### Break start
+
+- Appears when a scheduled break begins and the task is being worked on.
+- Shows the task title and **It's time to take a break**.
+- **Begin** starts an actual break and pauses work tracking.
+- **Cancel** removes that break from the task.
+- It does not appear if the user is already on a break.
+
+### Break end
+
+- Appears when a scheduled break ends while the user is on a break, whether that
+  break began from the schedule or manually.
+- Shows **Time to resume [task title]**.
+- **Resume** records the break and continues the task.
+- **Snooze** keeps the break active and repeats the notification every 5 minutes
+  until the user resumes or finishes the task.
+- It does not appear if the break was never begun or has already ended.

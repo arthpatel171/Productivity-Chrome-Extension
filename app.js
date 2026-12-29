@@ -510,10 +510,14 @@ function handleEditorPaste(event, editor, block) {
   const file = imageItem?.getAsFile() || [...(clipboard?.files || [])].find(item => item.type.startsWith('image/'));
   const html = clipboard?.getData('text/html') || '';
   const htmlImage = html ? new DOMParser().parseFromString(html, 'text/html').querySelector('img') : null;
-  const imageSource = htmlImage?.getAttribute('src');
+  // Linked web images are not loaded, because the extension never uses the network.
+  const htmlSource = htmlImage?.getAttribute('src') || '';
+  const imageSource = htmlSource.startsWith('data:image/') ? htmlSource : null;
   if (!file && !imageSource) {
     event.preventDefault();
-    document.execCommand('insertText', false, clipboard?.getData('text/plain') || '');
+    const text = clipboard?.getData('text/plain') || '';
+    if (text) document.execCommand('insertText', false, text);
+    else if (htmlImage) setStatus('Cannot paste a linked image. Use "Copy image" or a screenshot instead.');
     return;
   }
   event.preventDefault();
@@ -1037,6 +1041,17 @@ function setTaskAmPm(type, period, userInitiated = true) {
   }
   updateTaskEditorSummary(taskBeingEdited ? new Date(taskBeingEdited.start) : currentDate());
 }
+// Only started tasks can be paused or finished. Others can be deleted.
+function renderTaskActions(task) {
+  const actions = $('#task-dynamic-actions');
+  actions.replaceChildren();
+  if (!isStarted(task)) return;
+  const pauseBtn = button(task.status === 'paused' ? 'Resume Task' : 'Pause Task', 'task-pause-btn');
+  pauseBtn.addEventListener('click', () => toggleTaskPause(task));
+  const finishBtn = button('Finish Task', 'task-finish-btn');
+  finishBtn.addEventListener('click', () => finishTask(task));
+  actions.append(pauseBtn, finishBtn);
+}
 function editTask(task) {
   closeTaskColorPopup();
   taskBeingEdited = task;
@@ -1058,18 +1073,7 @@ function editTask(task) {
   renderBreakEditor(task);
   taskFormBaseline = taskFormSnapshot();
   updateExtendedTaskEndField();
-  const dynamicActions = $('#task-dynamic-actions');
-  dynamicActions.replaceChildren();
-  if (task.status !== 'completed') {
-    if (['active', 'extended', 'paused'].includes(task.status)) {
-      const pauseBtn = button(task.status === 'paused' ? 'Resume Task' : 'Pause Task', 'task-pause-btn');
-      pauseBtn.addEventListener('click', () => toggleTaskPause(task));
-      dynamicActions.appendChild(pauseBtn);
-    }
-    const finishBtn = button('Finish Task', 'task-finish-btn');
-    finishBtn.addEventListener('click', () => finishTask(task));
-    dynamicActions.appendChild(finishBtn);
-  }
+  renderTaskActions(task);
   document.querySelector('[data-view="calendar-view"]').click();
   scrollTaskFormIntoView(form);
 }
@@ -1846,18 +1850,7 @@ function syncTaskFormWithTask(task) {
   edited.forEach(key => { taskFormBaseline[key] = previousBaseline[key]; });
   updateTaskEditorSummary(new Date(task.start));
   updateExtendedTaskEndField();
-  const dynamicActions = $('#task-dynamic-actions');
-  dynamicActions.replaceChildren();
-  if (task.status !== 'completed') {
-    if (['active', 'extended', 'paused'].includes(task.status)) {
-      const pauseBtn = button(task.status === 'paused' ? 'Resume Task' : 'Pause Task', 'task-pause-btn');
-      pauseBtn.addEventListener('click', () => toggleTaskPause(task));
-      dynamicActions.appendChild(pauseBtn);
-    }
-    const finishBtn = button('Finish Task', 'task-finish-btn');
-    finishBtn.addEventListener('click', () => finishTask(task));
-    dynamicActions.appendChild(finishBtn);
-  }
+  renderTaskActions(task);
 }
 
 function syncNotesUI() {

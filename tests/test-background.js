@@ -789,6 +789,17 @@ scenario('Open workspace: switches to the open tab in any window, otherwise open
   assert.deepEqual(env.focused().at(-1), { windowId: 2, state: 'normal', focused: true }, 'a minimised window is restored');
 });
 
+scenario('Task finish: a task that has not started cannot be finished', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const task = makeTask({ status: 'scheduled', start: isoAt(t0 + HOUR), end: isoAt(t0 + 2 * HOUR) });
+  env.seed({ tasks: [task], settings: {}, countdown: { endsAt: null } });
+  await env.onInstalled();
+  await env.send({ type: 'TASK_ACTION', taskId: task.id, action: 'finish' });
+  assert.equal(env.task(task.id).status, 'scheduled');
+  assert.equal(env.task(task.id).start, task.start);
+});
+
 scenario('Clicking a task alert body opens the workspace; clicking the timer alert dismisses it', async () => {
   const t0 = baseTime();
   const env = createEnv(t0);

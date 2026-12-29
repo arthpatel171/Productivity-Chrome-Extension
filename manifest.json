@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Offline Workspace",
-  "version": "2.1.0",
-  "description": "An offline notes, calendar, and time-management workspace",
+  "version": "1.0.0",
+  "description": "Plan your day, track real work and break time, and keep notes and timers in one local workspace. No account needed.",
   "permissions": ["storage", "unlimitedStorage", "alarms", "notifications"],
   "icons": {
     "16": "icon-16.png",
@@ -19,6 +19,9 @@
       "128": "icon-128.png"
     },
     "default_popup": "popup.html"
+  },
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
   },
   "background": {
     "service_worker": "background.js"

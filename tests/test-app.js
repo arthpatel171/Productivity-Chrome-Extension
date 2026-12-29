@@ -437,6 +437,13 @@ scenario('manifest: MV3, notification-capable, and touches no websites', () => {
   }
   assert.equal(manifest.host_permissions, undefined, 'no website access');
   assert.equal(manifest.content_scripts, undefined, 'no injection into pages');
+  const policy = manifest.content_security_policy.extension_pages;
+  assert.match(policy, /default-src 'none'/);
+  assert.doesNotMatch(policy, /https?:|\*/, 'no internet access');
+  for (const file of ['app.html', 'popup.html', 'styles.css']) {
+    assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), /(?:src|href)="https?:|url\(['"]?https?:/, `${file} loads nothing remote`);
+  }
+  assert.equal(manifest.version, require('../package.json').version, 'versions match');
   assert.equal(manifest.background.service_worker, 'background.js');
   assert.equal(manifest.action.default_popup, 'popup.html', 'popup is the manually opened surface');
 });
