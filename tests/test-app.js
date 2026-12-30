@@ -26,7 +26,7 @@ const closeTo = (actual, expected, tolerance = 3000, message) =>
   assert.ok(Math.abs(actual - expected) <= tolerance, `${message || 'value'}: ${actual} not within ${tolerance}ms of ${expected}`);
 
 scenario('delayedAnchors: delayed tasks slide down the timeline and stack behind "now" until started', () => {
-  const nowMs = Date.now();
+  const nowMs = Math.floor(Date.now() / MIN) * MIN;
   assert.equal(app.delayedAnchors([]).size, 0);
 
   const started = { id: 'a', status: 'scheduled', delayed: true, start: iso(nowMs - 30 * MIN), end: iso(nowMs - 10 * MIN), breaks: [] };
@@ -34,7 +34,7 @@ scenario('delayedAnchors: delayed tasks slide down the timeline and stack behind
   const anchors = app.delayedAnchors([started, active]);
   assert.equal(anchors.size, 1, 'only delayed tasks get a sliding slot');
   const slot = anchors.get('a');
-  closeTo(slot.start, nowMs, 3000, 'delayed task pinned to current time');
+  closeTo(slot.start, nowMs, MIN, 'delayed task pinned to current time');
   assert.equal(slot.end - slot.start, 20 * MIN, 'original duration preserved');
 
   const d1 = { id: 'd1', status: 'scheduled', delayed: true, start: iso(nowMs - 60 * MIN), end: iso(nowMs - 40 * MIN), breaks: [] };
@@ -148,7 +148,7 @@ scenario('Extended task end edits: earlier finishes, current minute changes noth
   const at = (hour, minute) => iso(new Date(2026, 11, 26, hour, minute).getTime());
   const save = (end, edited = true) => {
     const task = { status: 'extended', start: at(9, 0), end: at(10, 0), breaks: [], actualBreaks: [{ start: at(10, 30), end: at(11, 10) }] };
-    app.applyExtendedTaskEnd(task, end, edited, current);
+    app.applyStartedTaskEnd(task, end, edited, current);
     return task;
   };
   const finished = save(at(11, 0));
@@ -373,7 +373,7 @@ scenario('Completing a task trims breaks at its end and treats later time as whi
   });
 });
 
-scenario('resolveOverlaps: extended task pushes later tasks and leaves delayed ones alone', () => {
+scenario('resolveOverlaps: extended task pushes later tasks including a delayed one it reaches', () => {
   const nowMs = new Date().setHours(13, 0, 0, 0);
   const extended = { id: 'e', status: 'extended', start: iso(startOfToday() + HOUR), end: iso(nowMs - 10 * MIN), breaks: [] };
   const later = { id: 'l', status: 'scheduled', start: iso(nowMs - 5 * MIN), end: iso(nowMs + 5 * MIN), breaks: [{ start: iso(nowMs), end: iso(nowMs + 2 * MIN) }] };
@@ -393,7 +393,64 @@ scenario('resolveOverlaps: extended task pushes later tasks and leaves delayed o
   assert.equal(new Date(next.end) - new Date(next.start), 10 * MIN, 'duration preserved');
   assert.equal(distant.start, distantStart, 'free time absorbs the rest of the extension');
   assert.equal(scheduling.resolveOverlaps(state.tasks, nowMs + 20 * 1000), false, 'repeating within the same minute moves nothing');
-  assert.equal(state.tasks.find(t => t.id === 'b').start, backlogStart, 'delayed backlog keeps its own sliding slot, untouched by push-back');
+  assert.equal(state.tasks.find(t => t.id === 'b').start, backlogStart, 'a delayed task that is still ahead stays put');
+});
+
+scenario('Tasks never overlap, whatever is delayed, running, or waiting', () => {
+  let seed = 7;
+  const random = max => { seed = (seed * 16807) % 2147483647; return seed % max; };
+  const base = new Date().setHours(9, 0, 0, 0);
+  for (let round = 0; round < 500; round += 1) {
+    const tasks = [];
+    let cursor = -60;
+    for (let index = 0; index < 5; index += 1) {
+      const start = cursor + random(20);
+      const end = start + 5 + random(40);
+      cursor = end;
+      tasks.push({ id: String(index), status: 'scheduled', delayed: random(3) === 0, start: iso(base + start * MIN), end: iso(base + end * MIN), breaks: [] });
+    }
+    if (random(2)) Object.assign(tasks[0], { status: 'extended', delayed: false });
+    for (let minute = 0; minute < 90; minute += 7) {
+      const current = base + minute * MIN + random(60) * 1000;
+      if (minute === 42) scheduling.startTask(tasks, tasks[random(5)], current);
+      scheduling.resolveOverlaps(tasks, current);
+      assert.equal(scheduling.resolveOverlaps(tasks, current), false, 'settles in one pass');
+      const slots = tasks.filter(task => task.status !== 'completed').map(task => {
+        const running = scheduling.isRunningOver(task, current);
+        return [new Date(task.start).getTime(), running ? Math.max(new Date(task.end).getTime(), Math.floor(current / MIN) * MIN) : new Date(task.end).getTime()];
+      }).sort((first, second) => first[0] - second[0]);
+      slots.forEach((slot, index) => assert.ok(!index || slot[0] >= slots[index - 1][1], `round ${round}, minute ${minute}`));
+    }
+  }
+});
+
+scenario('Task editor: overlaps compare the minutes shown and include finished tasks', () => {
+  const at = (hour, minute, second = 0) => iso(new Date(2026, 11, 26, hour, minute, second).getTime());
+  const current = new Date(2026, 11, 26, 14).getTime();
+  const task = (id, status, start, end, extra = {}) => ({ id, status, start, end, ...extra });
+  const conflict = (other, start, end, edited = null) => app.overlaps([other], start, end, edited, current);
+  assert.equal(conflict(task('a', 'completed', at(13, 0), at(13, 30)), at(13, 15), at(13, 45)), true, 'finished tasks count');
+  assert.equal(conflict(task('a', 'active', at(13, 52, 40), at(14, 22, 40)), at(14, 22), at(15, 0)), false, 'touching minutes are allowed');
+  assert.equal(conflict(task('a', 'scheduled', at(14, 0), at(14, 30), { delayed: true }), at(14, 10), at(14, 40)), false, 'a delayed task moves away');
+  const extended = task('a', 'extended', at(12, 0), at(13, 0));
+  assert.equal(conflict(extended, at(13, 15), at(13, 45)), true, 'a finished task cannot go inside one running over');
+  assert.equal(conflict(extended, at(14, 0), at(14, 30)), false, 'a task starting now ends it instead');
+});
+
+scenario('Started task end edits: an earlier end finishes an active or paused task', () => {
+  const current = new Date(2026, 11, 26, 14, 0, 20).getTime();
+  const at = (hour, minute) => iso(new Date(2026, 11, 26, hour, minute).getTime());
+  const save = (props, end) => {
+    const task = { start: at(13, 0), end: at(14, 30), breaks: [], actualBreaks: [], ...props };
+    app.applyStartedTaskEnd(task, end, true, current);
+    return task;
+  };
+  assert.deepEqual([save({ status: 'active' }, at(13, 30))].map(task => [task.status, task.completedAt])[0], ['completed', at(13, 30)]);
+  const paused = save({ status: 'paused', pausedAt: at(13, 20) }, at(13, 30));
+  assert.deepEqual([paused.status, paused.actualBreaks], ['completed', [{ start: at(13, 20), end: at(13, 30) }]]);
+  assert.deepEqual(save({ status: 'paused', pausedAt: at(13, 40) }, at(13, 30)).actualBreaks, [], 'a break after the entered end is dropped');
+  assert.equal(save({ status: 'active' }, at(14, 0)).status, 'extended');
+  assert.equal(save({ status: 'paused', pausedAt: at(13, 40) }, at(15, 0)).status, 'paused');
 });
 
 scenario('Saved notes: key order is ignored and open editors keep their note objects', () => {

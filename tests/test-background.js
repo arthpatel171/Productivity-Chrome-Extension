@@ -6,6 +6,8 @@ const crypto = require('node:crypto');
 const { scenario, assert } = require('./tinytest');
 const { createEnv, isoAt } = require('./harness');
 const { finishStartedTask } = require('../scheduling.js');
+// Loaded when used, because test-app.js first sets up what app.js needs.
+const applyReopen = (task, now) => require('../app.js').reopenCompletedTask(task, now);
 
 const MIN = 60 * 1000;
 const HOUR = 60 * MIN;
@@ -127,7 +129,7 @@ scenario('Due tasks: finishing before the next task asks only when the next task
   assert.equal(env.task(next.id).status, 'scheduled');
 });
 
-scenario('Due tasks: a task asked about before the delayed one was started asks again when that one is finished', async () => {
+scenario('Due tasks: a task pushed back by a delayed one asks when that one is finished', async () => {
   const t0 = baseTime();
   for (const finish of ['popup', 'notification', 'editor']) {
     const env = createEnv(t0);
@@ -140,8 +142,9 @@ scenario('Due tasks: a task asked about before the delayed one was started asks 
     await env.clickButton(taskNotifId(late.id, 'start'), 1); // Delay
     env.advance(14 * MIN);
     await env.fireAllDue();
-    assert.ok(env.notification(taskNotifId(next.id, 'start')), 'asked while nothing is in progress');
-    await env.dismiss(taskNotifId(next.id, 'start'));
+    assert.equal(env.notification(taskNotifId(next.id, 'start')), undefined, 'the delayed task pushes it back');
+    assert.equal(env.task(late.id).start, isoAt(env.clock.now), 'and stays at the current time');
+    assert.equal(env.task(next.id).start, env.task(late.id).end);
 
     await env.send({ type: 'TASK_ACTION', taskId: late.id, action: 'start' });
     assert.equal(env.task(next.id).start, env.task(late.id).end, 'the tasks touch');
@@ -219,7 +222,7 @@ scenario('Due tasks: a due task counts nothing until Start now, and Delay keeps 
     await env.clickButton(taskNotifId(task.id, 'start'), button);
     const updated = env.task(task.id);
     assert.equal(updated.status, button ? 'scheduled' : 'active');
-    assert.equal(updated.start, button ? task.start : isoAt(t0 + 8 * MIN), 'waiting is not counted');
+    assert.equal(updated.start, isoAt(t0 + 8 * MIN), 'waiting is not counted');
     assert.equal(Boolean(updated.delayed), button === 1);
     env.advance(5 * MIN);
     await env.fireAllDue();
@@ -436,9 +439,7 @@ scenario('Task finish: Extend keeps the task growing, pushes later tasks back, a
   const env = createEnv(t0);
   const early = makeTask({ title: 'Early task', status: 'active', start: isoAt(t0 - HOUR), end: isoAt(t0 + 10 * MIN) });
   const later = makeTask({ title: 'Later task', status: 'scheduled', start: isoAt(t0 + 30 * MIN), end: isoAt(t0 + 40 * MIN) });
-  const backlog = makeTask({ title: 'Delayed backlog', status: 'scheduled', delayed: true, start: isoAt(t0 + 30 * MIN), end: isoAt(t0 + 35 * MIN) });
-  const backlogStart = backlog.start;
-  env.seed({ tasks: [early, later, backlog], settings: {}, countdown: { endsAt: null } });
+  env.seed({ tasks: [early, later], settings: {}, countdown: { endsAt: null } });
   await env.onInstalled();
   assert.ok(env.alarmByName(`task-end-${early.id}`));
   assert.equal(env.alarmByName('task-extension-tick'), undefined, 'no extension tick until something is extended');
@@ -469,10 +470,34 @@ scenario('Task finish: Extend keeps the task growing, pushes later tasks back, a
   const shifted = env.task(later.id);
   assert.equal(new Date(shifted.start).getTime(), t0 + 35 * MIN, 'later task pushed back by the extension');
   assert.equal(new Date(shifted.end).getTime(), t0 + 45 * MIN);
-  assert.equal(env.task(backlog.id).start, backlogStart, 'delayed tasks keep their own sliding display and are not rewritten');
   assert.ok(env.alarmByName('task-extension-tick'), 'tick re-arms for the next minute');
   assert.deepEqual([...env.notificationsAll().keys()], [taskNotifId(later.id, 'waiting')], 'the reached task alerts once');
   noRepeatingAlarms(env);
+});
+
+scenario('Task finish: a finished task given a later end is active again and asks at that end', async () => {
+  const t0 = baseTime();
+  for (const button of [0, 1]) {
+    const env = createEnv(t0);
+    const task = makeTask({ status: 'active', start: isoAt(t0 - HOUR), end: isoAt(t0) });
+    env.seed({ tasks: [task], settings: {}, countdown: { endsAt: null } });
+    await env.onInstalled();
+    await env.send({ type: 'TASK_ACTION', taskId: task.id, action: 'finish' });
+    env.advance(5 * MIN);
+    // The same change the task editor saves.
+    const edited = { ...env.task(task.id), end: isoAt(t0 + 20 * MIN) };
+    applyReopen(edited, env.clock.now);
+    edited.reminded = { ...edited.reminded, end: false };
+    await env.save({ tasks: [edited] });
+    assert.equal(env.task(task.id).status, 'active');
+    assert.equal(env.task(task.id).actualEnd, undefined);
+    env.advance(15 * MIN);
+    await env.fireAllDue();
+    const id = taskNotifId(task.id, 'end');
+    assert.deepEqual(env.notification(id)?.buttons.map(item => item.title), ['Extend', 'Finish']);
+    await env.clickButton(id, button);
+    assert.equal(env.task(task.id).status, button ? 'completed' : 'extended');
+  }
 });
 
 scenario('Task finish: Finish completes the task and clears all alerts and alarms', async () => {
@@ -711,7 +736,7 @@ scenario('Breaks: end/snooze alerts respect status (never for completed or delay
   await env.fireAllDue();
   const breakNotifs = [...env.notificationsAll().keys()].filter(id => id.includes('-break-'));
   assert.deepEqual(breakNotifs, [], 'no break alerts for delayed or not-yet-active tasks');
-  assert.ok(env.notification(taskNotifId(scheduledTask.id, 'start')), 'the scheduled task does get its own start alert');
+  assert.equal(env.task(scheduledTask.id).start, env.task(delayedTask.id).end, 'the scheduled task waits behind the delayed one');
 });
 
 // ---------------------------------------------------------------------------

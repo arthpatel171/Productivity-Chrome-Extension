@@ -123,25 +123,31 @@ function takeDueTasks(tasks, current) {
 function isRunningOver(task, current) {
   return isStarted(task) && (task.status === 'extended' || new Date(task.end).getTime() <= current);
 }
-// Scheduled tasks wait for started work, then run in order without overlapping. Free time
-// is used up first. Returns whether any task moved.
+// Keeps tasks from overlapping: unstarted tasks wait for started work, then run in order.
+// Delayed tasks move along with the clock and push later ones back. Free time is used up
+// first. Returns whether any task moved.
 function resolveOverlaps(tasks, current) {
   // Whole minutes keep repeated calls from moving tasks by a few milliseconds each time.
   const minute = Math.floor(current / 60000) * 60000;
   const endOf = task => new Date(task.end).getTime();
-  const waiting = tasks.filter(task => task.status === 'scheduled' && !task.delayed)
-    .sort((first, second) => new Date(first.start) - new Date(second.start));
+  const earliestStart = task => Math.max(new Date(task.start).getTime(), task.delayed ? minute : 0);
+  const waiting = tasks.filter(task => task.status !== 'completed' && !isStarted(task))
+    .sort((first, second) => earliestStart(first) - earliestStart(second) || Boolean(second.delayed) - Boolean(first.delayed));
   let freeAt = Math.max(0, ...tasks.filter(isStarted).map(task => isRunningOver(task, current) ? Math.max(endOf(task), minute) : endOf(task)));
   let changed = false;
   for (const task of waiting) {
     const start = new Date(task.start).getTime();
-    if (start < freeAt) {
+    const target = Math.max(earliestStart(task), freeAt);
+    if (start < target) {
       // Tasks that no longer fit before midnight stay where they are.
-      if (!sameLocalDay(new Date(start), new Date(freeAt + endOf(task) - start))) break;
-      moveTask(task, freeAt);
+      if (!sameLocalDay(new Date(start), new Date(target + endOf(task) - start))) {
+        if (task.delayed) continue;
+        break;
+      }
+      moveTask(task, target);
       // A task moved into the future alerts again at its new start.
       // One pushed back by started work asks again once that work is finished.
-      task.reminded = { ...(task.reminded || {}), startFree: false, ...(freeAt > current && { start: false }) };
+      if (!task.delayed) task.reminded = { ...(task.reminded || {}), startFree: false, ...(target > current && { start: false }) };
       changed = true;
     }
     freeAt = Math.max(freeAt, endOf(task));

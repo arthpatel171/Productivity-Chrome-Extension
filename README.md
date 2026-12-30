@@ -67,6 +67,7 @@ Times can be typed quickly: `546` becomes `5:46`, and `3` becomes `3:00`.
 
 - Only one task runs at a time. Starting a task finishes the one in progress.
 - Starting a task late moves its times and breaks to the moment you start, so waiting is never counted as work.
+- Tasks never overlap. A delayed task moves along with the current time and pushes later tasks back until you start or delete it.
 - A task that is due while another runs over waits, then asks you to start it as soon as you finish the other one.
 - **Silent notifications** in the popup hides alerts. Scheduling and timers keep running.
 

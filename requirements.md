@@ -79,14 +79,21 @@ A task has an identifier, title, color, start, end, status, scheduled breaks
   - Start is the current minute, or start is past and end is future: `active`
   - Start is in the future: `scheduled`
   - Start and end are both past: `completed`
-- A task must end after it starts, on the same day, and must not overlap another
-  unfinished task.
+- A task must end after it starts, on the same day, and must not overlap any
+  other task, including finished ones. Times are compared by the minute. Delayed tasks move
+  out of the way instead.
+- A started task cannot be given a start in the future.
+- Times that are not edited keep their exact values, and only new times cancel a delay or
+  notify again.
 - For an extended task, the end field follows the current time until the user edits it.
-  Saving an edited end time, compared by minute, has these effects:
+  Saving an edited end time of any started task, compared by minute, has these effects:
   - Before the current time: the task is finished at the entered time.
-  - The current time: the task stays extended.
+  - The current time: the task is extended.
   - After the current time: the task becomes active, moves later scheduled tasks back if
     needed, and offers **Extend** or **Finish** again when the new end is reached.
+- Changing a finished task so that it starts before and ends after the current time makes it
+  active again, and it offers **Extend** or **Finish** when the new end is reached. If it now
+  lies entirely ahead, it becomes scheduled.
 - Active, extended, and paused tasks offer **Finish Task** and **Pause Task** or
   **Resume Task**. Tasks that have not started, including delayed tasks, offer **Start Task**
   and cannot be finished.
@@ -115,8 +122,9 @@ A task has an identifier, title, color, start, end, status, scheduled breaks
   notification was closed or hidden.
 - Starting a task moves its start, end, and scheduled breaks to the current time and
   keeps its duration. If it would run past midnight, it ends at the end of the day.
-- A delayed task stays unstarted and is displayed from the current time onward. Several
-  delayed tasks are displayed one after another.
+- A delayed task stays unstarted and moves along with the current time, or stays behind the
+  task in progress. It pushes later tasks back, so they do not notify until it is started and
+  finished, or deleted. Several delayed tasks follow one another.
 - Finishing a task ends it at the current time, along with any active break. Breaks
   after that time are removed, and a break that crosses it is shortened.
 - Changing the end of a completed task applies the same break cleanup.
@@ -136,8 +144,9 @@ A task has an identifier, title, color, start, end, status, scheduled breaks
   ends when the user resumes or finishes the task.
 - Pausing during a scheduled break, or before one starts, results in one actual break,
   not two.
-- When a task is saved, scheduled breaks that are entirely in the past are recorded as
-  actual breaks.
+- Breaks entered or edited in the editor that are entirely in the past are recorded as actual
+  breaks. A scheduled break that was never begun is not, and neither are breaks of a task that
+  has not started.
 - The editor lists actual, ongoing, and scheduled breaks in time order. Actual breaks
   can be deleted, and scheduled breaks can be added, edited, or removed.
 
@@ -145,16 +154,16 @@ A task has an identifier, title, color, start, end, status, scheduled breaks
 
 - A started task that reaches its end unfinished keeps running, either as work or as a
   break, until the user finishes it.
-- One rule positions later tasks: **scheduled tasks wait for started work, then run in
+- One rule positions later tasks: **unstarted tasks wait for started work, then run in
   order without overlapping.**
   - Free time is used up before any task moves.
   - Each task moves only as far as needed and keeps its duration and break offsets.
-  - Started, completed, and delayed tasks are not moved by this rule.
+  - Started and completed tasks are not moved by this rule.
   - A scheduled task whose start has passed moves to after the started task it conflicts
     with. If nothing is in progress, it stays at its planned time.
   - Tasks that would no longer fit before midnight stay where they are.
 - Only the service worker applies this rule. It does so whenever it rebuilds alarms, and
-  about once a minute while a task runs over.
+  about once a minute while a task runs over or is delayed.
 
 ### 4.7 Example
 

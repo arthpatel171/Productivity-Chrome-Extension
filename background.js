@@ -77,8 +77,9 @@ async function scheduleAllTasks() {
   if (state.hasPastDayTasks) await clearCalendarTasks();
   const current = effectiveNow(state.settings);
   const finishedOthers = keepOneStarted(state.tasks, current);
+  const moved = resolveOverlaps(state.tasks, current);
   const dueTasks = takeDueTasks(state.tasks, current);
-  if (resolveOverlaps(state.tasks, current) || finishedOthers || dueTasks.length) await chrome.storage.local.set({ tasks: state.tasks });
+  if (moved || finishedOthers || dueTasks.length) await chrome.storage.local.set({ tasks: state.tasks });
   for (const task of dueTasks) await showTaskNotification(task, 'start');
   const timeOverrideEnabled = state.settings.timeOverride?.enabled === true;
   const countdown = state.countdown || {};
@@ -145,7 +146,7 @@ async function scheduleAllTasks() {
   }
   // Chrome clamps repeating alarms below 30 minutes, so the extension tick is a
   // one-shot that is re-armed here for the next minute.
-  if (state.tasks.some(task => isRunningOver(task, current))) await chrome.alarms.create(TASK_TICK, { when: (Math.floor(Date.now() / 60000) + 1) * 60000 });
+  if (state.tasks.some(task => isRunningOver(task, current) || (task.delayed && task.status !== 'completed'))) await chrome.alarms.create(TASK_TICK, { when: (Math.floor(Date.now() / 60000) + 1) * 60000 });
   if (state.countdown?.endsAt > Date.now()) await chrome.alarms.create(COUNTDOWN_ALARM, { when: state.countdown.endsAt });
   await pruneStaleNotifications(state);
 }
