@@ -63,7 +63,8 @@ async function scheduleAllTasks() {
   // The midnight alarm is missed when the browser is closed, so catch up here.
   if (state.hasPastDayTasks) await clearCalendarTasks();
   const current = effectiveNow(state.settings);
-  if (resolveOverlaps(state.tasks, current)) await chrome.storage.local.set({ tasks: state.tasks });
+  const finishedOthers = keepOneStarted(state.tasks, current);
+  if (resolveOverlaps(state.tasks, current) || finishedOthers) await chrome.storage.local.set({ tasks: state.tasks });
   const timeOverrideEnabled = state.settings.timeOverride?.enabled === true;
   const countdown = state.countdown || {};
   if (countdown.endsAt && countdown.endsAt <= current && !countdown.dismissed) {
@@ -156,6 +157,8 @@ async function handleAlarm(alarm) {
 
   if (alarm.name === COUNTDOWN_ALARM) {
     const state = await getState();
+    // Ignore an alarm that fires just as the countdown is paused, reset, or restarted.
+    if (!state.countdown.endsAt || state.countdown.endsAt > Date.now()) return;
     state.countdown = { ...(state.countdown || {}), endsAt: null, remaining: 0, alarmActive: true, dismissed: false };
     await chrome.storage.local.set({ countdown: state.countdown });
     await showCountdownNotification();
@@ -408,11 +411,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 async function handleMessage(message) {
   if (message.type === 'OPEN_WORKSPACE') await openWorkspace();
-  if (message.type === 'START_COUNTDOWN') {
-    await chrome.alarms.clear(COUNTDOWN_ALARM);
-    await chrome.alarms.create(COUNTDOWN_ALARM, { when: message.endsAt });
-  }
-  if (message.type === 'RESET_COUNTDOWN') await chrome.alarms.clear(COUNTDOWN_ALARM);
   if (message.type === 'DISMISS_COUNTDOWN') {
     const state = await getState();
     state.countdown = { ...(state.countdown || {}), alarmActive: false, dismissed: true };
@@ -480,12 +478,7 @@ async function handleMessage(message) {
     }
     if (message.action === 'finish') {
       if (!isStarted(task)) return;
-      const endedAt = new Date(effectiveNow(state.settings)).toISOString();
-      if (task.status === 'paused' && task.pausedAt) {
-        task.actualBreaks = [...(task.actualBreaks || []), { start: task.pausedAt, end: endedAt }];
-        task.pausedAt = null;
-      }
-      task.status = 'completed'; setCompletedTaskEnd(task, endedAt); task.completedAt = task.end;
+      finishStartedTask(task, effectiveNow(state.settings));
       const allAlarms = await chrome.alarms.getAll();
       await Promise.all(allAlarms
         .filter(a => a.name.startsWith(`task-break-snooze-${task.id}-`))
@@ -499,8 +492,10 @@ async function handleMessage(message) {
     }
     if (message.action === 'extend') { task.status = 'extended'; task.delayed = false; }
     if (message.action === 'start') {
-      if (task.status === 'scheduled') beginScheduledTask(task, effectiveNow(state.settings));
+      const current = effectiveNow(state.settings);
+      if (task.status === 'scheduled') beginScheduledTask(task, current);
       task.status = 'active'; task.delayed = false; task.reminded = { ...(task.reminded || {}), start: true };
+      keepOneStarted(state.tasks, current, task);
     }
     if (message.action === 'pause' && ['active', 'extended'].includes(task.status)) {
       task.status = 'paused';

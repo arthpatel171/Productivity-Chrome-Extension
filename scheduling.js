@@ -49,6 +49,28 @@ function moveTask(task, newStart) {
 function isStarted(task) {
   return ['active', 'extended', 'paused', 'running', 'in-progress'].includes(task.status) && !task.delayed;
 }
+// Completes a started task at the given time, along with any active break.
+function finishStartedTask(task, end) {
+  // A task that ends as it starts keeps a valid, practically empty, interval.
+  if (new Date(task.start).getTime() >= end) task.start = new Date(end - 1).toISOString();
+  const endedAt = new Date(end).toISOString();
+  if (task.status === 'paused' && task.pausedAt) task.actualBreaks = [...(task.actualBreaks || []), { start: task.pausedAt, end: endedAt }];
+  task.pausedAt = null;
+  task.status = 'completed';
+  setCompletedTaskEnd(task, endedAt);
+  task.completedAt = endedAt;
+}
+// Only one task can be in progress. Keeps the given task, or the one that started last, and
+// completes the others when it started, so no time is counted twice. Returns whether any changed.
+function keepOneStarted(tasks, current, keep = null) {
+  const started = tasks.filter(isStarted);
+  if (started.length < 2) return false;
+  const startOf = task => new Date(task.start).getTime();
+  const kept = keep || started.reduce((latest, task) => startOf(task) >= startOf(latest) ? task : latest);
+  const end = Math.min(current, startOf(kept));
+  started.filter(task => task !== kept).forEach(task => finishStartedTask(task, end));
+  return true;
+}
 // True once a started task reaches its scheduled end, whether working or on a break.
 function isRunningOver(task, current) {
   return isStarted(task) && (task.status === 'extended' || new Date(task.end).getTime() <= current);
@@ -79,5 +101,5 @@ function resolveOverlaps(tasks, current) {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { effectiveNow, sameLocalDay, isSingleDayTask, setCompletedTaskEnd, moveTask, isStarted, isRunningOver, resolveOverlaps };
+  module.exports = { effectiveNow, sameLocalDay, isSingleDayTask, setCompletedTaskEnd, moveTask, isStarted, finishStartedTask, keepOneStarted, isRunningOver, resolveOverlaps };
 }

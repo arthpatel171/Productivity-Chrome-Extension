@@ -1252,6 +1252,7 @@ h3 { margin-bottom: 8px; font-size: 20px; }
 .info-tooltip { position: absolute; z-index: 3; right: 0; top: 22px; display: none; width: 220px; padding: 8px; border-radius: 4px; background-color: var(--tooltip-bg); color: var(--tooltip-ink); font: 12px Arial, sans-serif; text-align: left; }
 .info:hover .info-tooltip, .info:focus .info-tooltip { display: block; }
 .popup-status-panel { border-top: 1px solid var(--line); padding-top: 8px; font: 12px Arial, sans-serif; }
+.popup-status-panel:empty { display: none; }
 .popup-status-panel p { margin: 0 0 10px; }
 .popup-status-panel .popup-task { padding: 10px; border: 1px solid; border-radius: 6px; color: #fff; }
 .popup-status-panel .late { color: #ef4444; }

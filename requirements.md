@@ -115,6 +115,13 @@ A task has an identifier, title, color, start, end, status, scheduled breaks
   after that time are removed, and a break that crosses it is shortened.
 - Changing the end of a completed task applies the same break cleanup.
 
+- **Only one task can be in progress at a time**, whether active, extended, or on a break.
+  - Starting a task, from a notification, the popup, or the editor, completes any other task
+    in progress at the moment the new one starts, including its active break.
+  - Tasks that have not started are not completed.
+  - If saved or imported data has several tasks in progress, the one that started last
+    continues and the others are completed at its start time.
+
 ### 4.5 Breaks
 
 - A scheduled break is a plan. It counts as break time only once it is begun.
@@ -224,6 +231,9 @@ at 4:20–4:30 PM. The user starts painting on time and takes a break at 3:45 PM
 ### 7.2 Countdown
 
 - Takes hours, minutes, and seconds. A duration of zero is rejected.
+- The main button shows **Start** when no countdown is set, **Pause** while one is running,
+  and **Resume** while one is paused.
+- A paused countdown keeps its remaining time, including after a reload, and does not notify.
 - Only one countdown can run at a time. **Reset** clears it.
 - It can complete while the workspace is closed. If the browser is closed, it completes at
   the next startup.
@@ -282,7 +292,7 @@ at 4:20–4:30 PM. The user starts painting on time and takes a break at 3:45 PM
 
 - Planning other days, recurring tasks, or task history
 - Tasks that cross midnight
-- Overlapping unfinished tasks
+- Overlapping unfinished tasks, or more than one task in progress
 - More than one countdown at a time
 - Accounts, cloud sync, or per-website workspaces
 - Reminders shown inside web pages

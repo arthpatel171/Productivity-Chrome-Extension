@@ -65,6 +65,7 @@ Times can be typed quickly: `546` becomes `5:46`, and `3` becomes `3:00`.
 | A scheduled break ends while you are on a break | **Resume** work, or **Snooze** for 5 minutes |
 | The countdown reaches zero | **Dismiss** |
 
+- Only one task runs at a time. Starting a task finishes the one in progress.
 - Starting a task late moves its times and breaks to the moment you start, so waiting is never counted as work.
 - A task you never started moves to after the one you are working on and alerts again at its new time.
 - **Silent notifications** in the popup hides alerts. Scheduling and timers keep running.

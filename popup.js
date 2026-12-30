@@ -16,16 +16,18 @@ function normalizeState(value) {
 }
 
 async function load() {
-  const result = await chrome.storage.local.get(['tasks', 'settings', 'countdown', 'todoState']);
+  const result = await chrome.storage.local.get(['tasks', 'settings', 'countdown', 'stopwatch', 'todoState']);
   let tasks = result.tasks;
   let settings = result.settings;
   let countdown = result.countdown;
+  let stopwatch = result.stopwatch;
   if (!tasks && result.todoState) {
     tasks = result.todoState.tasks;
     settings = result.todoState.settings;
     countdown = result.todoState.countdown;
+    stopwatch = result.todoState.stopwatch;
   }
-  state = normalizeState({ tasks, settings, countdown });
+  state = normalizeState({ tasks, settings, countdown, stopwatch });
   applyPopupTheme(state.settings.theme);
   lastSavedStateJson = JSON.stringify(state);
   $('#silent-notifications').checked = state.settings.silentNotifications;
@@ -85,8 +87,16 @@ function renderStatus() {
     toggle.title = 'No active task';
     toggle.setAttribute('aria-label', toggle.title);
   }
-  const countdown = state.countdown?.endsAt ? Math.max(0, state.countdown.endsAt - effectiveNow(state.settings)) : 0;
-  const timer = document.createElement('p'); timer.textContent = `Timer: ${formatDuration(countdown)}`; panel.appendChild(timer);
+  const current = effectiveNow(state.settings);
+  const { countdown, stopwatch } = state;
+  const addTime = (label, value) => {
+    const line = document.createElement('p');
+    line.textContent = `${label}: ${formatDuration(Math.max(0, value))}`;
+    panel.appendChild(line);
+  };
+  // Paused ones keep showing their time. Only a reset, unused, or finished one is hidden.
+  if (countdown?.endsAt || countdown?.remaining > 0) addTime('Timer', countdown.endsAt ? countdown.endsAt - current : countdown.remaining);
+  if (stopwatch?.startedAt || stopwatch?.elapsed > 0) addTime('Stopwatch', stopwatch.elapsed + (stopwatch.startedAt ? current - stopwatch.startedAt : 0));
   (state.tasks || []).filter(task => task.status !== 'completed').forEach(task => {
     const item = document.createElement('div'); const color = /^#[0-9a-f]{6}$/i.test(task.color || '') ? task.color : '#2f6fae'; item.style.backgroundColor = color; item.style.borderColor = color; item.className = 'popup-task';
     item.innerHTML = `<strong>${escapeHtml(task.title)}</strong><br>Start Time: ${formatDate(task.start)}<br><span class="${task.delayed ? 'late' : ''}">${task.status === 'paused' ? 'Task is paused.' : task.delayed ? 'Scheduled start time has passed.' : `Scheduled End Time: ${formatDate(task.end)}`}</span>`;
@@ -100,7 +110,7 @@ function formatDuration(value) { const seconds = Math.floor(value / 1000); retur
 function formatDate(value) { return new Date(value).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
 function escapeHtml(value) { const element = document.createElement('span'); element.textContent = value || ''; return element.innerHTML; }
 chrome.storage.onChanged.addListener(changes => {
-  if (changes.tasks || changes.settings || changes.countdown || changes.todoState) {
+  if (changes.tasks || changes.settings || changes.countdown || changes.stopwatch || changes.todoState) {
     load();
   }
 });

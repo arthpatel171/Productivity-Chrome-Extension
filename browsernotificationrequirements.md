@@ -44,7 +44,8 @@ and the toolbar popup is covered in
 
 - Appears when a scheduled task's start time arrives. The title is the task title.
 - **Start now** makes the task active. Its start, end, and scheduled breaks move to
-  the moment it is started, keeping its duration.
+  the moment it is started, keeping its duration. Any other task in progress is
+  completed at that moment.
 - **Delay** leaves the task unstarted. It sends no more notifications until the
   user starts it from the popup.
 - If an unstarted task is moved to a future time, it notifies again at that time.

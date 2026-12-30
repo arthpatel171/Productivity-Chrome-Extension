@@ -51,7 +51,7 @@ scenario('Time tools: timer alerts only at zero, shows "Timer complete" + Dismis
     countdown: { endsAt: null, remaining: 0, alarmActive: false, dismissed: false }
   });
   await env.onInstalled();
-  await env.send({ type: 'START_COUNTDOWN', endsAt: t0 + 10 * MIN });
+  await env.save({ countdown: { endsAt: t0 + 10 * MIN, remaining: 0 } });
 
   const alarm = env.alarmByName('countdown');
   assert.ok(alarm, 'countdown alarm scheduled for the zero point');
@@ -85,14 +85,14 @@ scenario('Time tools: timer alerts only at zero, shows "Timer complete" + Dismis
   assert.equal(env.notification(COUNTDOWN_NOTIF), undefined, 'a dismissed occurrence never comes back');
 });
 
-scenario('Time tools: stopwatch state and RESET_COUNTDOWN never create alerts', async () => {
+scenario('Time tools: stopwatch state and a reset countdown never create alerts', async () => {
   const t0 = baseTime();
   const env = createEnv(t0);
   env.seed({ tasks: [], settings: {}, countdown: { endsAt: null }, stopwatch: { startedAt: null, elapsed: 0, laps: [] } });
   await env.onInstalled();
-  await env.send({ type: 'START_COUNTDOWN', endsAt: t0 + 5 * MIN });
+  await env.save({ countdown: { endsAt: t0 + 5 * MIN, remaining: 0 } });
   assert.ok(env.alarmByName('countdown'));
-  await env.send({ type: 'RESET_COUNTDOWN' });
+  await env.save({ countdown: { endsAt: null, remaining: 0 } });
   assert.equal(env.alarmByName('countdown'), undefined, 'reset cancels the countdown alarm');
   env.advance(2 * HOUR);
   await env.fireAllDue();
@@ -539,8 +539,14 @@ scenario('Startup catch-up: missed start, finish (active and paused), and break-
     end: isoAt(t0 + 2 * HOUR),
     breaks: [{ start: isoAt(t0 - 5 * MIN), end: isoAt(t0 + 5 * MIN) }]
   });
-  env.seed({ tasks: [missedFinish, pausedOverFinish, missedBreak], settings: {}, countdown: { endsAt: null } });
+  env.seed({ tasks: [missedFinish], settings: {}, countdown: { endsAt: null } });
   await env.onStartup();
+  const pausedEnv = createEnv(t0); // separate, because only one task can be in progress
+  pausedEnv.seed({ tasks: [pausedOverFinish], settings: {}, countdown: { endsAt: null } });
+  await pausedEnv.onStartup();
+  const breakEnv = createEnv(t0);
+  breakEnv.seed({ tasks: [missedBreak], settings: {}, countdown: { endsAt: null } });
+  await breakEnv.onStartup();
   const idle = createEnv(t0); // nothing in progress, so the missed task keeps its time
   idle.seed({ tasks: [missedStart], settings: {}, countdown: { endsAt: null } });
   await idle.onStartup();
@@ -549,10 +555,10 @@ scenario('Startup catch-up: missed start, finish (active and paused), and break-
   assert.equal(idle.task(missedStart.id).status, 'scheduled', 'a never-started task stays scheduled');
   assert.ok(env.notification(taskNotifId(missedFinish.id, 'end')), 'missed finish alert');
   assert.equal(env.task(missedFinish.id).status, 'extended');
-  assert.ok(env.notification(taskNotifId(pausedOverFinish.id, 'end')), 'missed finish alert reaches a paused task too');
-  assert.equal(env.task(pausedOverFinish.id).status, 'paused', 'paused task stays paused');
-  assert.equal(env.task(pausedOverFinish.id).endReached, true);
-  assert.ok(env.notification(breakNotifId(missedBreak.id, 'start', t0 - 5 * MIN)), 'missed break-start alert inside the break window');
+  assert.ok(pausedEnv.notification(taskNotifId(pausedOverFinish.id, 'end')), 'missed finish alert reaches a paused task too');
+  assert.equal(pausedEnv.task(pausedOverFinish.id).status, 'paused', 'paused task stays paused');
+  assert.equal(pausedEnv.task(pausedOverFinish.id).endReached, true);
+  assert.ok(breakEnv.notification(breakNotifId(missedBreak.id, 'start', t0 - 5 * MIN)), 'missed break-start alert inside the break window');
   noRepeatingAlarms(env);
 });
 
@@ -813,6 +819,79 @@ scenario('Task finish: an extended task given a later end alerts again at that t
   env.advance(20 * MIN);
   await env.fireAllDue();
   assert.deepEqual(env.notification(taskNotifId(task.id, 'end')).buttons, [{ title: 'Extend' }, { title: 'Finish' }]);
+});
+
+scenario('Time tools: a paused countdown never alerts, and resuming restores the alarm', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  env.seed({ tasks: [], settings: {}, countdown: { endsAt: t0 + 5 * MIN, remaining: 0 } });
+  await env.onInstalled();
+  env.advance(2 * MIN);
+  await env.save({ countdown: { endsAt: null, remaining: 3 * MIN } });
+  assert.equal(env.alarmByName('countdown'), undefined, 'pausing clears the alarm');
+  env.advance(10 * MIN);
+  await env.fireAllDue();
+  assert.equal(env.notification(COUNTDOWN_NOTIF), undefined);
+  assert.equal(env.countdown().remaining, 3 * MIN);
+  await env.save({ countdown: { endsAt: t0 + 15 * MIN, remaining: 0 } });
+  env.advance(3 * MIN);
+  await env.fireAllDue();
+  assert.ok(env.notification(COUNTDOWN_NOTIF), 'alerts at the new end');
+});
+
+scenario('One task at a time: Start now completes an extended task, and unstarted tasks are left alone', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const a = makeTask({ title: 'A', status: 'active', start: isoAt(t0), end: isoAt(t0 + HOUR) });
+  const b = makeTask({ title: 'B', status: 'scheduled', start: isoAt(t0 + 75 * MIN), end: isoAt(t0 + 2 * HOUR) });
+  const c = makeTask({ title: 'C', status: 'scheduled', start: isoAt(t0 + 3 * HOUR), end: isoAt(t0 + 4 * HOUR) });
+  env.seed({ tasks: [a, b, c], settings: {}, countdown: { endsAt: null } });
+  await env.onInstalled();
+  env.advance(HOUR);
+  await env.fireAllDue();
+  await env.clickButton(taskNotifId(a.id, 'end'), 0); // Extend
+  env.advance(15 * MIN);
+  await env.fireAllDue();
+  await env.clickButton(taskNotifId(b.id, 'start'), 0); // Start now
+  assert.equal(env.task(a.id).status, 'completed');
+  assert.equal(env.task(a.id).end, isoAt(t0 + 75 * MIN));
+  assert.equal(env.task(b.id).status, 'active');
+  assert.equal(env.task(b.id).start, env.task(a.id).end, 'no time is counted twice');
+  assert.equal(env.task(c.id).status, 'scheduled');
+  assert.equal(env.task(c.id).start, c.start);
+  assert.equal(env.alarmByName('task-extension-tick'), undefined, 'A no longer runs over');
+});
+
+scenario('One task at a time: starting a task ends the other task and its break, even with a fixed clock', async () => {
+  const t0 = baseTime();
+  const a = makeTask({ status: 'paused', pausedAt: isoAt(t0 - 10 * MIN), start: isoAt(t0 - HOUR), end: isoAt(t0 + HOUR) });
+  const b = makeTask({ status: 'scheduled', delayed: true, start: isoAt(t0 - 30 * MIN), end: isoAt(t0 - 10 * MIN) });
+  const c = makeTask({ status: 'scheduled', delayed: true, start: isoAt(t0 - 30 * MIN), end: isoAt(t0 - 10 * MIN) });
+  const env = createEnv(t0);
+  env.seed({ tasks: [a, b, c], settings: { timeOverride: { enabled: true, startMinutes: 480, endMinutes: 1320, selectedMinutes: 780 } }, countdown: { endsAt: null } });
+  await env.send({ type: 'TASK_ACTION', taskId: b.id, action: 'start' });
+  assert.equal(env.task(a.id).status, 'completed');
+  assert.equal(env.task(a.id).pausedAt, null);
+  assert.deepEqual(env.task(a.id).actualBreaks, [{ start: isoAt(t0 - 10 * MIN), end: isoAt(t0) }]);
+  await env.send({ type: 'TASK_ACTION', taskId: c.id, action: 'start' }); // same instant
+  assert.equal(env.task(b.id).status, 'completed', 'kept, although it lasted no time');
+  assert.equal(env.task(c.id).status, 'active');
+});
+
+scenario('One task at a time: saved data with several tasks in progress is repaired without double counting', async () => {
+  const t0 = baseTime();
+  const a = makeTask({ status: 'extended', start: isoAt(t0 - 2 * HOUR), end: isoAt(t0 - HOUR) });
+  const b = makeTask({ status: 'active', start: isoAt(t0 - 45 * MIN), end: isoAt(t0 + 10 * MIN) });
+  const env = createEnv(t0);
+  env.seed({ tasks: [b, a], settings: {}, countdown: { endsAt: null } });
+  await env.onStartup();
+  assert.equal(env.task(a.id).status, 'completed');
+  assert.equal(env.task(a.id).end, b.start, 'ends when the later task started');
+  assert.equal(env.task(b.id).status, 'active');
+  const next = makeTask({ status: 'active', start: isoAt(t0), end: isoAt(t0 + HOUR) });
+  await env.save({ tasks: [...env.tasks(), next] }); // created in the editor
+  assert.equal(env.task(b.id).status, 'completed');
+  assert.equal(env.task(next.id).status, 'active');
 });
 
 scenario('Clicking a task alert body opens the workspace; clicking the timer alert dismisses it', async () => {

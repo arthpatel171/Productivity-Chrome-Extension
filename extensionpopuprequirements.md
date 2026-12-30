@@ -13,7 +13,7 @@ The popup contains:
 - A break control for the current task.
 - A **Silent notifications** checkbox with an information tooltip.
 - An **Open workspace** button.
-- The countdown and a card for each unfinished task.
+- The timer and stopwatch, if in use, and a card for each unfinished task.
 
 The popup uses the same dark or light theme as the workspace and updates when stored
 data changes.
@@ -41,7 +41,11 @@ data changes.
 
 ## 5. Status
 
-- The countdown shows the remaining time as `HH:MM:SS` and refreshes every second.
+- **Timer** shows the remaining time of a running or paused countdown.
+- **Stopwatch** shows the elapsed time of a running or paused stopwatch, below the timer if
+  both are shown.
+- Both use `HH:MM:SS` and refresh every second. One that is unused, reset, or finished is
+  not shown.
 - Every unfinished task has a card in the task's color with its title and start time.
 - The rest of the card depends on the task:
 
@@ -54,5 +58,5 @@ data changes.
 
 - **Finish task** completes the task at the current time and ends any active break.
 - **Start** begins the delayed task now. Its start, end, and scheduled breaks move to
-  the current time.
+  the current time. Any other task in progress is completed.
 - If an action fails, the popup shows an error message.

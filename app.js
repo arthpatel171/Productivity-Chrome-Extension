@@ -1412,14 +1412,7 @@ function toggleTaskPause(task) {
   editTask(task);
 }
 function finishTask(task) {
-  const endedAt = currentDate().toISOString();
-  if (task.status === 'paused' && task.pausedAt) {
-    task.actualBreaks = [...(task.actualBreaks || []), { start: task.pausedAt, end: endedAt }];
-    task.pausedAt = null;
-  }
-  task.status = 'completed';
-  setCompletedTaskEnd(task, endedAt);
-  task.completedAt = endedAt;
+  finishStartedTask(task, now());
   saveTasks('Task Finished');
   renderTasks();
   editTask(task);
@@ -1567,7 +1560,7 @@ function overlaps(start, end, edited = null) { return state.tasks.some(task => t
 function renderLaps() { $('#lap-list').replaceChildren(...state.stopwatch.laps.map((lap, index) => { const item = document.createElement('label'); item.className = 'lap-row'; item.innerHTML = `<span>Lap ${index + 1} · ${formatDuration(lap.elapsed)}</span>`; const input = document.createElement('input'); input.placeholder = 'Description'; input.value = lap.description || ''; input.addEventListener('input', () => { lap.description = input.value; saveStopwatch(); }); item.appendChild(input); return item; })); }
 function formatDuration(milliseconds) { const seconds = Math.max(0, Math.floor(milliseconds / 1000)); return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(value => String(value).padStart(2, '0')).join(':'); }
 function updateStopwatch() { const elapsed = state.stopwatch.elapsed + (state.stopwatch.startedAt ? now() - state.stopwatch.startedAt : 0); $('#stopwatch-display').textContent = formatDuration(elapsed); $('#stopwatch-toggle').textContent = state.stopwatch.startedAt ? 'Pause' : (state.stopwatch.elapsed ? 'Resume' : 'Start'); }
-function updateCountdown() { const remaining = state.countdown.endsAt ? Math.max(0, state.countdown.endsAt - now()) : state.countdown.remaining; $('#countdown-display').textContent = formatDuration(remaining); }
+function updateCountdown() { const remaining = state.countdown.endsAt ? Math.max(0, state.countdown.endsAt - now()) : state.countdown.remaining; $('#countdown-display').textContent = formatDuration(remaining); $('#countdown-start').textContent = state.countdown.endsAt ? 'Pause' : (remaining > 0 ? 'Resume' : 'Start'); }
 function startClockLoops() {
   clearInterval(stopwatchInterval);
   clearInterval(countdownInterval);
@@ -1808,8 +1801,25 @@ function wireEvents() {
   $('#stopwatch-toggle').addEventListener('click', () => { if (state.stopwatch.startedAt) { state.stopwatch.elapsed += now() - state.stopwatch.startedAt; state.stopwatch.startedAt = null; } else { state.stopwatch.startedAt = now(); } updateStopwatch(); saveStopwatch(); });
   $('#stopwatch-reset').addEventListener('click', () => { state.stopwatch = { startedAt: null, elapsed: 0, laps: [] }; saveStopwatch(); renderLaps(); updateStopwatch(); });
   $('#lap-button').addEventListener('click', () => { const elapsed = state.stopwatch.elapsed + (state.stopwatch.startedAt ? now() - state.stopwatch.startedAt : 0); state.stopwatch.laps.push({ elapsed, description: '' }); saveStopwatch(); renderLaps(); });
-  $('#countdown-start').addEventListener('click', () => { if (state.countdown.endsAt) return; const hours = Number($('#countdown-hours').value || 0); const minutes = Number($('#countdown-minutes').value || 0); const seconds = Number($('#countdown-seconds').value || 0); const duration = (hours * 3600 + minutes * 60 + seconds) * 1000; if (duration <= 0) return setStatus('Enter a countdown duration.'); state.countdown = { endsAt: now() + duration, remaining: 0, alarmActive: false, occurrence: crypto.randomUUID(), dismissed: false }; chrome.runtime.sendMessage({ type: 'START_COUNTDOWN', endsAt: state.countdown.endsAt, occurrence: state.countdown.occurrence }); saveCountdown(); });
-  $('#countdown-reset').addEventListener('click', () => { state.countdown = { endsAt: null, remaining: 0, alarmActive: false, occurrence: null, dismissed: false }; chrome.runtime.sendMessage({ type: 'RESET_COUNTDOWN' }); saveCountdown(); updateCountdown(); });
+  $('#countdown-start').addEventListener('click', () => {
+    const { endsAt, remaining } = state.countdown;
+    if (endsAt) {
+      const left = endsAt - now();
+      if (left <= 0) return; // already finishing
+      state.countdown = { ...state.countdown, endsAt: null, remaining: left };
+    } else if (remaining > 0) {
+      state.countdown = { ...state.countdown, endsAt: now() + remaining, remaining: 0 };
+    } else {
+      const [hours, minutes, seconds] = ['hours', 'minutes', 'seconds'].map(unit => Number($(`#countdown-${unit}`).value || 0));
+      const duration = (hours * 3600 + minutes * 60 + seconds) * 1000;
+      if (duration <= 0) return setStatus('Enter a countdown duration.');
+      state.countdown = { endsAt: now() + duration, remaining: 0, alarmActive: false, occurrence: crypto.randomUUID(), dismissed: false };
+    }
+    updateCountdown();
+    // Saving makes the service worker set or clear the countdown alarm.
+    saveCountdown();
+  });
+  $('#countdown-reset').addEventListener('click', () => { state.countdown = { endsAt: null, remaining: 0, alarmActive: false, occurrence: null, dismissed: false }; saveCountdown(); updateCountdown(); });
   wireImportExport();
 }
 function wireImportExport() {
