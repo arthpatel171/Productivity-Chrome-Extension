@@ -100,9 +100,8 @@ function renderStatus() {
   (state.tasks || []).filter(task => task.status !== 'completed').forEach(task => {
     const item = document.createElement('div'); const color = /^#[0-9a-f]{6}$/i.test(task.color || '') ? task.color : '#2f6fae'; item.style.backgroundColor = color; item.style.borderColor = color; item.className = 'popup-task';
     item.innerHTML = `<strong>${escapeHtml(task.title)}</strong><br>Start Time: ${formatDate(task.start)}<br><span class="${task.delayed ? 'late' : ''}">${task.status === 'paused' ? 'Task is paused.' : task.delayed ? 'Scheduled start time has passed.' : `Scheduled End Time: ${formatDate(task.end)}`}</span>`;
-    if (isActiveTask(task) || task.delayed) {
-      const action = document.createElement('button'); action.type = 'button'; action.className = 'primary'; action.textContent = task.delayed ? 'Start' : 'Finish task'; action.addEventListener('click', () => performTaskAction(task.id, task.delayed ? 'start' : 'finish', action)); item.appendChild(action);
-    }
+    const started = isStarted(task);
+    const action = document.createElement('button'); action.type = 'button'; action.className = 'primary'; action.textContent = started ? 'Finish task' : 'Start'; action.addEventListener('click', () => performTaskAction(task.id, started ? 'finish' : 'start', action)); item.appendChild(action);
     panel.appendChild(item);
   });
 }

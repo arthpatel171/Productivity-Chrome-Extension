@@ -50,8 +50,8 @@ If the workspace is already open in any browser window, **Open workspace** switc
 ### Plan and track tasks
 
 1. In **Calendar**, select **+ New task**, then enter a title, start time, and end time.
-2. A task that starts now begins right away. A later task sends a notification when it is due.
-3. Click a task on the calendar to edit or delete it. Once a task has started, you can also pause or finish it. The popup also has **Take a Break**, **Resume**, and **Finish task**.
+2. A task that starts now begins right away. A later task sends a notification when it is due, asking you to start it.
+3. Click a task on the calendar to edit or delete it. You can also start a task that has not started, and pause or finish one that has. The popup has the same controls: **Start**, **Take a Break**, **Resume**, and **Finish task**.
 
 Times can be typed quickly: `546` becomes `5:46`, and `3` becomes `3:00`.
 
@@ -59,7 +59,7 @@ Times can be typed quickly: `546` becomes `5:46`, and `3` becomes `3:00`.
 
 | When | Choices |
 | --- | --- |
-| A task is due to start | **Start now**, or **Delay** until you start it from the popup |
+| A task is due to start | **Start now**, or **Delay** until you start it from the popup or the task editor |
 | A started task reaches its end time | **Extend** to keep going, or **Finish** |
 | A scheduled break begins | **Begin** the break, or **Cancel** to remove it |
 | A scheduled break ends while you are on a break | **Resume** work, or **Snooze** for 5 minutes |
@@ -67,7 +67,7 @@ Times can be typed quickly: `546` becomes `5:46`, and `3` becomes `3:00`.
 
 - Only one task runs at a time. Starting a task finishes the one in progress.
 - Starting a task late moves its times and breaks to the moment you start, so waiting is never counted as work.
-- A task you never started moves to after the one you are working on and alerts again at its new time.
+- A task that is due while another runs over waits, then asks you to start it as soon as you finish the other one.
 - **Silent notifications** in the popup hides alerts. Scheduling and timers keep running.
 
 ## Privacy

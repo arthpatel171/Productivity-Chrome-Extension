@@ -1072,11 +1072,17 @@ function setTaskAmPm(type, period, userInitiated = true) {
   }
   updateTaskEditorSummary(taskBeingEdited ? new Date(taskBeingEdited.start) : currentDate());
 }
-// Only started tasks can be paused or finished. Others can be deleted.
+// Unstarted tasks can be started. Only started tasks can be paused or finished.
 function renderTaskActions(task) {
   const actions = $('#task-dynamic-actions');
   actions.replaceChildren();
-  if (!isStarted(task)) return;
+  if (task.status === 'completed') return;
+  if (!isStarted(task)) {
+    const startBtn = button('Start Task', 'task-finish-btn');
+    startBtn.addEventListener('click', () => startTaskNow(task));
+    actions.append(startBtn);
+    return;
+  }
   const pauseBtn = button(task.status === 'paused' ? 'Resume Task' : 'Pause Task', 'task-pause-btn');
   pauseBtn.addEventListener('click', () => toggleTaskPause(task));
   const finishBtn = button('Finish Task', 'task-finish-btn');
@@ -1396,18 +1402,14 @@ function breakWindowEnd(task, scheduledEnd) {
   if (task.status !== 'completed' && now() > scheduledEnd.getTime()) return currentDate();
   return scheduledEnd;
 }
+function startTaskNow(task) {
+  if (startTask(state.tasks, task, now())) saveTasks('Task Started');
+  renderTasks();
+  editTask(task);
+}
 function toggleTaskPause(task) {
-  const timestamp = currentDate().toISOString();
-  if (task.status === 'paused') {
-    if (task.pausedAt) task.actualBreaks = [...(task.actualBreaks || []), { start: task.pausedAt, end: timestamp }];
-    task.pausedAt = null;
-    task.status = new Date(task.end).getTime() <= now() ? 'extended' : 'active';
-    saveTasks('Task resumed');
-  } else if (['active', 'extended'].includes(task.status)) {
-    task.status = 'paused';
-    task.pausedAt = timestamp;
-    saveTasks('Task Paused');
-  }
+  if (resumeTask(task, now())) saveTasks('Task resumed');
+  else if (pauseTask(task, now())) saveTasks('Task Paused');
   renderTasks();
   editTask(task);
 }
@@ -1948,14 +1950,23 @@ function syncNotesUI() {
     const focusedBlockId = document.activeElement?.closest('.editor-wrapper')?.dataset.blockId;
     const isWysiwyg = document.activeElement?.classList.contains('wysiwyg');
     const isBlockTitle = document.activeElement?.classList.contains('block-title');
+    const caret = isWysiwyg ? getCaretCharacterOffsetWithin(document.activeElement) : document.activeElement?.selectionStart;
 
     renderNotes();
 
     if (focusedBlockId) {
-      const restoredWrapper = blockList.querySelector(`.editor-wrapper[data-block-id="${focusedBlockId}"]`);
+      // Rendering replaced the block list, so look in the panel for the new one.
+      const restoredWrapper = panel.querySelector(`.editor-wrapper[data-block-id="${focusedBlockId}"]`);
       if (restoredWrapper) {
-        if (isBlockTitle) restoredWrapper.querySelector('.block-title')?.focus();
-        else if (isWysiwyg) restoredWrapper.querySelector('.wysiwyg')?.focus();
+        if (isBlockTitle) {
+          const title = restoredWrapper.querySelector('.block-title');
+          title.focus();
+          title.setSelectionRange(caret, caret);
+        } else if (isWysiwyg) {
+          const editor = restoredWrapper.querySelector('.wysiwyg');
+          editor.focus();
+          setCaretCharacterOffsetWithin(editor, caret);
+        }
       }
     }
     return;

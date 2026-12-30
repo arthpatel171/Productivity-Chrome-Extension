@@ -51,12 +51,12 @@ data changes.
 
 | Task | Status text | Button |
 | --- | --- | --- |
-| Scheduled | Scheduled end time | None |
+| Scheduled | Scheduled end time | **Start** |
 | Active or extended | Scheduled end time | **Finish task** |
 | Paused | **Task is paused.** | **Finish task** |
 | Delayed | **Scheduled start time has passed.** in red | **Start** |
 
 - **Finish task** completes the task at the current time and ends any active break.
-- **Start** begins the delayed task now. Its start, end, and scheduled breaks move to
+- **Start** begins the task now, even before its scheduled start. Its start, end, and scheduled breaks move to
   the current time. Any other task in progress is completed.
 - If an action fails, the popup shows an error message.

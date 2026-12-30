@@ -49,6 +49,40 @@ function moveTask(task, newStart) {
 function isStarted(task) {
   return ['active', 'extended', 'paused', 'running', 'in-progress'].includes(task.status) && !task.delayed;
 }
+// Starts a break on a task being worked on. Returns whether it changed.
+function pauseTask(task, current) {
+  if (!isStarted(task) || task.status === 'paused') return false;
+  task.status = 'paused';
+  task.pausedAt = new Date(current).toISOString();
+  return true;
+}
+// Records the active break and continues the task. Returns whether it changed.
+function resumeTask(task, current) {
+  if (task.status !== 'paused') return false;
+  if (task.pausedAt) task.actualBreaks = [...(task.actualBreaks || []), { start: task.pausedAt, end: new Date(current).toISOString() }];
+  task.pausedAt = null;
+  task.status = new Date(task.end).getTime() <= current ? 'extended' : 'active';
+  return true;
+}
+// Starts an unstarted task now and completes any other task in progress. Its times and breaks
+// move to the actual start, so waiting is never counted as work. Returns whether it changed.
+function startTask(tasks, task, current) {
+  if (isStarted(task) || task.status === 'completed') return false;
+  if (task.status === 'scheduled') {
+    moveTask(task, current);
+    const dayEnd = new Date(current).setHours(23, 59, 59, 999);
+    if (new Date(task.end).getTime() > dayEnd) {
+      task.end = new Date(dayEnd).toISOString();
+      task.breaks = (task.breaks || []).filter(item => new Date(item.start).getTime() < dayEnd)
+        .map(item => ({ ...item, end: new Date(Math.min(new Date(item.end).getTime(), dayEnd)).toISOString() }));
+    }
+  }
+  task.status = 'active';
+  task.delayed = false;
+  task.reminded = { ...(task.reminded || {}), start: true };
+  keepOneStarted(tasks, current, task);
+  return true;
+}
 // Completes a started task at the given time, along with any active break.
 function finishStartedTask(task, end) {
   // A task that ends as it starts keeps a valid, practically empty, interval.
@@ -71,6 +105,20 @@ function keepOneStarted(tasks, current, keep = null) {
   started.filter(task => task !== kept).forEach(task => finishStartedTask(task, end));
   return true;
 }
+// Times are shown in minutes, so a task is due from the start of its minute.
+function isDue(task, current) {
+  return Math.floor(new Date(task.start).getTime() / 60000) <= Math.floor(current / 60000);
+}
+// Marks tasks that are due while nothing is in progress and returns the ones to ask about.
+// startFree records that the user was asked with nothing in progress, so a task that alerted
+// while another was running over asks again once that one is finished.
+function takeDueTasks(tasks, current) {
+  if (tasks.some(isStarted)) return [];
+  const due = tasks.filter(task => task.status === 'scheduled' && !task.delayed &&
+    isDue(task, current) && !(task.reminded?.start && task.reminded.startFree));
+  due.forEach(task => { task.reminded = { ...(task.reminded || {}), start: true, startFree: true }; });
+  return due;
+}
 // True once a started task reaches its scheduled end, whether working or on a break.
 function isRunningOver(task, current) {
   return isStarted(task) && (task.status === 'extended' || new Date(task.end).getTime() <= current);
@@ -92,7 +140,8 @@ function resolveOverlaps(tasks, current) {
       if (!sameLocalDay(new Date(start), new Date(freeAt + endOf(task) - start))) break;
       moveTask(task, freeAt);
       // A task moved into the future alerts again at its new start.
-      if (freeAt > current) task.reminded = { ...(task.reminded || {}), start: false };
+      // One pushed back by started work asks again once that work is finished.
+      task.reminded = { ...(task.reminded || {}), startFree: false, ...(freeAt > current && { start: false }) };
       changed = true;
     }
     freeAt = Math.max(freeAt, endOf(task));
@@ -101,5 +150,5 @@ function resolveOverlaps(tasks, current) {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { effectiveNow, sameLocalDay, isSingleDayTask, setCompletedTaskEnd, moveTask, isStarted, finishStartedTask, keepOneStarted, isRunningOver, resolveOverlaps };
+  module.exports = { effectiveNow, sameLocalDay, isSingleDayTask, setCompletedTaskEnd, moveTask, isStarted, pauseTask, resumeTask, startTask, finishStartedTask, keepOneStarted, isDue, takeDueTasks, isRunningOver, resolveOverlaps };
 }

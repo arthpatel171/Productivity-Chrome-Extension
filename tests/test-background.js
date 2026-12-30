@@ -5,6 +5,7 @@
 const crypto = require('node:crypto');
 const { scenario, assert } = require('./tinytest');
 const { createEnv, isoAt } = require('./harness');
+const { finishStartedTask } = require('../scheduling.js');
 
 const MIN = 60 * 1000;
 const HOUR = 60 * MIN;
@@ -36,6 +37,196 @@ const noRepeatingAlarms = env => assert.deepEqual(
   [],
   'Chrome clamps repeating alarms below 30 minutes, so the extension must only use one-shot alarms'
 );
+
+scenario('Start: a due task with no alert can be started, and a repeated start changes nothing', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const running = makeTask({ status: 'active', start: isoAt(t0 - HOUR), end: isoAt(t0 + 30 * MIN) });
+  const due = makeTask({ status: 'scheduled', start: isoAt(t0 - 10 * MIN), end: isoAt(t0 + 20 * MIN) });
+  env.seed({ tasks: [running, due], settings: { silentNotifications: true } });
+  await env.send({ type: 'TASK_ACTION', taskId: due.id, action: 'start' });
+  assert.equal(env.task(due.id).status, 'active');
+  assert.equal(env.task(due.id).start, isoAt(t0));
+  assert.equal(env.task(due.id).end, isoAt(t0 + 30 * MIN));
+  assert.equal(env.task(running.id).status, 'completed');
+
+  env.advance(5 * MIN);
+  await env.send({ type: 'TASK_ACTION', taskId: due.id, action: 'pause' });
+  const paused = env.tasks();
+  env.advance(5 * MIN);
+  await env.send({ type: 'TASK_ACTION', taskId: due.id, action: 'start' });
+  assert.deepEqual(env.tasks(), paused, 'a stale start keeps the break in progress');
+});
+
+scenario('Events that arrive together are handled in order without losing changes', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const first = makeTask({ status: 'active', start: isoAt(t0 - HOUR), end: isoAt(t0 + HOUR) });
+  const second = makeTask({ status: 'scheduled', start: isoAt(t0 + 2 * HOUR), end: isoAt(t0 + 3 * HOUR) });
+  env.seed({ tasks: [first, second], settings: {} });
+  await Promise.all([
+    env.send({ type: 'TASK_ACTION', taskId: first.id, action: 'finish' }),
+    env.send({ type: 'TASK_ACTION', taskId: second.id, action: 'delay' })
+  ]);
+  assert.equal(env.task(first.id).status, 'completed');
+  assert.equal(env.task(second.id).delayed, true);
+});
+
+// ---------------------------------------------------------------------------
+// Due tasks ask before they start
+// ---------------------------------------------------------------------------
+
+for (const from of ['popup', 'editor']) {
+  scenario(`Due tasks: finishing a task from the ${from} asks to start the task it pushed back at once`, async () => {
+    const t0 = baseTime();
+    const env = createEnv(t0);
+    const late = makeTask({ status: 'scheduled', delayed: true, start: isoAt(t0 - 30 * MIN), end: isoAt(t0 - 10 * MIN) });
+    const next = makeTask({ status: 'scheduled', start: isoAt(t0 + 15 * MIN), end: isoAt(t0 + 45 * MIN) });
+    env.seed({ tasks: [late, next], settings: {}, countdown: { endsAt: null } });
+    await env.onInstalled();
+    await env.send({ type: 'TASK_ACTION', taskId: late.id, action: 'start' });
+    for (let minute = 0; minute < 25; minute += 1) {
+      env.advance(MIN);
+      await env.fireAllDue();
+    }
+    assert.equal(env.task(next.id).status, 'scheduled', 'waits while the first task runs over');
+    await env.dismiss(taskNotifId(next.id, 'start'));
+
+    env.advance(20 * 1000);
+    if (from === 'popup') await env.send({ type: 'TASK_ACTION', taskId: late.id, action: 'finish' });
+    else {
+      const tasks = env.tasks();
+      finishStartedTask(tasks.find(task => task.id === late.id), env.clock.now);
+      await env.save({ tasks });
+    }
+    assert.equal(env.task(late.id).status, 'completed');
+    assert.ok(env.notification(taskNotifId(next.id, 'start')), 'alerts immediately');
+    assert.equal(env.task(next.id).status, 'scheduled', 'does not start by itself');
+    await env.dismiss(taskNotifId(next.id, 'start'));
+    env.advance(MIN);
+    await env.save({ settings: { theme: 'light' } });
+    assert.equal(env.notification(taskNotifId(next.id, 'start')), undefined, 'a closed question is not repeated');
+    await env.send({ type: 'TASK_ACTION', taskId: next.id, action: 'start' });
+    assert.equal(env.task(next.id).status, 'active');
+    assert.equal(env.task(next.id).start, isoAt(env.clock.now), 'counts from the moment it is started');
+  });
+}
+
+scenario('Due tasks: finishing before the next task asks only when the next task is due', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const first = makeTask({ status: 'active', start: isoAt(t0 - HOUR), end: isoAt(t0 + 10 * MIN) });
+  const next = makeTask({ status: 'scheduled', start: isoAt(t0 + 20 * MIN), end: isoAt(t0 + 50 * MIN) });
+  env.seed({ tasks: [first, next], settings: {}, countdown: { endsAt: null } });
+  await env.onInstalled();
+  await env.send({ type: 'TASK_ACTION', taskId: first.id, action: 'finish' });
+  assert.equal(env.notification(taskNotifId(next.id, 'start')), undefined, 'free time is not interrupted');
+  env.advance(20 * MIN + 25 * 1000); // Chrome can deliver an alarm late
+  await env.fireAllDue();
+  assert.ok(env.notification(taskNotifId(next.id, 'start')));
+  assert.equal(env.task(next.id).status, 'scheduled');
+});
+
+scenario('Due tasks: a task asked about before the delayed one was started asks again when that one is finished', async () => {
+  const t0 = baseTime();
+  for (const finish of ['popup', 'notification', 'editor']) {
+    const env = createEnv(t0);
+    const late = makeTask({ status: 'scheduled', start: isoAt(t0 + MIN), end: isoAt(t0 + 11 * MIN) });
+    const next = makeTask({ status: 'scheduled', start: isoAt(t0 + 15 * MIN), end: isoAt(t0 + 45 * MIN) });
+    env.seed({ tasks: [late, next], settings: {}, countdown: { endsAt: null } });
+    await env.onInstalled();
+    env.advance(MIN);
+    await env.fireAllDue();
+    await env.clickButton(taskNotifId(late.id, 'start'), 1); // Delay
+    env.advance(14 * MIN);
+    await env.fireAllDue();
+    assert.ok(env.notification(taskNotifId(next.id, 'start')), 'asked while nothing is in progress');
+    await env.dismiss(taskNotifId(next.id, 'start'));
+
+    await env.send({ type: 'TASK_ACTION', taskId: late.id, action: 'start' });
+    assert.equal(env.task(next.id).start, env.task(late.id).end, 'the tasks touch');
+    for (let minute = 0; minute < 13; minute += 1) {
+      env.advance(MIN);
+      await env.fireAllDue();
+    }
+    assert.equal(env.task(next.id).start, isoAt(env.clock.now), 'still touching while the first task runs over');
+    await env.dismiss(taskNotifId(next.id, 'start'));
+
+    env.advance(20 * 1000);
+    if (finish === 'popup') await env.send({ type: 'TASK_ACTION', taskId: late.id, action: 'finish' });
+    if (finish === 'notification') await env.clickButton(taskNotifId(late.id, 'end'), 1);
+    if (finish === 'editor') {
+      const tasks = env.tasks();
+      finishStartedTask(tasks.find(task => task.id === late.id), env.clock.now);
+      await env.save({ tasks });
+    }
+    assert.equal(env.task(late.id).status, 'completed');
+    assert.ok(env.notification(taskNotifId(next.id, 'start')), `asks again after finishing from the ${finish}`);
+  }
+});
+
+scenario('Due tasks: asks again visibly while the earlier notification is still in the notification center', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const first = makeTask({ title: 'd', status: 'active', start: isoAt(t0 - HOUR), end: isoAt(t0 + 5 * MIN) });
+  const next = makeTask({ title: 'asdf', status: 'scheduled', start: isoAt(t0 + 10 * MIN), end: isoAt(t0 + 40 * MIN) });
+  env.seed({ tasks: [first, next], settings: {}, countdown: { endsAt: null } });
+  await env.onInstalled();
+  const asked = () => env.popups().filter(popup => popup.title === 'asdf').length;
+  for (let minute = 0; minute < 32; minute += 1) {
+    env.advance(MIN);
+    await env.fireAllDue();
+  }
+  assert.equal(asked(), 1, 'asked once at its original time, while the first task runs over');
+  await env.send({ type: 'TASK_ACTION', taskId: first.id, action: 'finish' });
+  assert.equal(asked(), 2, 'a new notification pops up when the first task is finished');
+  const shown = [...env.notificationsAll().entries()].filter(([, options]) => options.title === 'asdf');
+  assert.equal(shown.length, 1, 'and replaces the earlier one');
+  await env.clickButton(shown[0][0], 0);
+  assert.equal(env.task(next.id).status, 'active');
+});
+
+scenario('Due tasks: finishing within the minute the next task starts asks at once', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const meet = isoAt(t0 + 10 * MIN + 40 * 1000);
+  const first = makeTask({ status: 'active', start: isoAt(t0 - HOUR), end: meet });
+  const next = makeTask({ status: 'scheduled', start: meet, end: isoAt(t0 + 40 * MIN) });
+  env.seed({ tasks: [first, next], settings: {}, countdown: { endsAt: null } });
+  await env.onInstalled();
+  env.advance(10 * MIN + 5 * 1000);
+  await env.send({ type: 'TASK_ACTION', taskId: first.id, action: 'finish' });
+  assert.ok(env.notification(taskNotifId(next.id, 'start')), 'both show the same time, so it does not wait for the seconds');
+  await env.dismiss(taskNotifId(next.id, 'start'));
+  env.advance(MIN);
+  await env.fireAllDue();
+  assert.equal(env.notification(taskNotifId(next.id, 'start')), undefined, 'asks only once');
+});
+
+scenario('Due tasks: a due task counts nothing until Start now, and Delay keeps it unstarted', async () => {
+  const t0 = baseTime();
+  for (const button of [0, 1]) {
+    const env = createEnv(t0);
+    const task = makeTask({ status: 'scheduled', start: isoAt(t0 + 5 * MIN), end: isoAt(t0 + HOUR) });
+    env.seed({ tasks: [task], settings: {}, countdown: { endsAt: null } });
+    await env.onInstalled();
+    env.advance(5 * MIN);
+    await env.fireAllDue();
+    assert.deepEqual(env.notification(taskNotifId(task.id, 'start')).buttons.map(item => item.title), ['Start now', 'Delay']);
+    env.advance(3 * MIN);
+    await env.fireAllDue();
+    assert.equal(env.task(task.id).status, 'scheduled', 'waits for an answer');
+    await env.clickButton(taskNotifId(task.id, 'start'), button);
+    const updated = env.task(task.id);
+    assert.equal(updated.status, button ? 'scheduled' : 'active');
+    assert.equal(updated.start, button ? task.start : isoAt(t0 + 8 * MIN), 'waiting is not counted');
+    assert.equal(Boolean(updated.delayed), button === 1);
+    env.advance(5 * MIN);
+    await env.fireAllDue();
+    await env.save({ settings: {} });
+    assert.equal(env.notification(taskNotifId(task.id, 'start')), undefined, 'does not ask again');
+  }
+});
 
 // ---------------------------------------------------------------------------
 // Time tools
@@ -280,7 +471,7 @@ scenario('Task finish: Extend keeps the task growing, pushes later tasks back, a
   assert.equal(new Date(shifted.end).getTime(), t0 + 45 * MIN);
   assert.equal(env.task(backlog.id).start, backlogStart, 'delayed tasks keep their own sliding display and are not rewritten');
   assert.ok(env.alarmByName('task-extension-tick'), 'tick re-arms for the next minute');
-  assert.deepEqual([...env.notificationsAll().keys()], [taskNotifId(later.id, 'start')], 'the reached task alerts once');
+  assert.deepEqual([...env.notificationsAll().keys()], [taskNotifId(later.id, 'waiting')], 'the reached task alerts once');
   noRepeatingAlarms(env);
 });
 
@@ -708,12 +899,12 @@ scenario('Overdue task: moves after the task being worked on and alerts again th
   assert.equal(env.task(overdue.id).end, isoAt(t0 + HOUR + 45 * MIN));
   env.advance(HOUR);
   await env.fireAllDue();
-  assert.ok(env.notification(taskNotifId(overdue.id, 'start')), 'alerts at its new start');
-  await env.dismiss(taskNotifId(overdue.id, 'start'));
+  assert.ok(env.notification(taskNotifId(overdue.id, 'waiting')), 'alerts at its new start');
+  await env.dismiss(taskNotifId(overdue.id, 'waiting'));
   env.advance(5 * MIN);
   await env.fireAllDue();
   assert.equal(env.task(overdue.id).start, isoAt(t0 + HOUR + 5 * MIN), 'keeps moving while the current task runs over');
-  assert.equal(env.notification(taskNotifId(overdue.id, 'start')), undefined, 'without repeating the alert every minute');
+  assert.equal(env.notification(taskNotifId(overdue.id, 'waiting')), undefined, 'without repeating the alert every minute');
 });
 
 scenario('Silent mode keeps scheduling without alerts', async () => {

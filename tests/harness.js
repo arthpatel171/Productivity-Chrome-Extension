@@ -25,7 +25,7 @@ function createEnv(startMs) {
 
   const pendingStorageEvents = [];
   const listeners = { storage: [], alarm: [], button: [], clicked: [], installed: [], startup: [], message: [] };
-  const db = { data: {}, alarms: new Map(), notifications: new Map(), tabs: [], contexts: [], focused: [] };
+  const db = { data: {}, alarms: new Map(), notifications: new Map(), popups: [], tabs: [], contexts: [], focused: [] };
 
   const chrome = {
     storage: {
@@ -64,7 +64,12 @@ function createEnv(startMs) {
       onAlarm: { addListener(fn) { listeners.alarm.push(fn); } }
     },
     notifications: {
-      async create(id, options) { db.notifications.set(id, clone(options)); },
+      // On Windows, reusing the id of a notification that is still in the notification center
+      // updates it silently, so only a new id pops up.
+      async create(id, options) {
+        if (!db.notifications.has(id)) db.popups.push({ id, title: options.title });
+        db.notifications.set(id, clone(options));
+      },
       async clear(id) { return db.notifications.delete(id); },
       async getAll() {
         const out = {};
@@ -172,6 +177,7 @@ function createEnv(startMs) {
       for (const fn of listeners.button) fn(id, index);
       await flush();
     },
+    popups: () => clone(db.popups),
     async dismiss(id) { db.notifications.delete(id); },
     async bodyClick(id) {
       for (const fn of listeners.clicked) fn(id);

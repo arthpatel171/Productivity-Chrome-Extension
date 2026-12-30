@@ -43,11 +43,17 @@ and the toolbar popup is covered in
 ## 3. Task start
 
 - Appears when a scheduled task's start time arrives. The title is the task title.
+- The task does not start by itself, and no time is counted until the user starts it.
 - **Start now** makes the task active. Its start, end, and scheduled breaks move to
   the moment it is started, keeping its duration. Any other task in progress is
   completed at that moment.
+- When a task that was running over is finished, the task waiting for it notifies
+  immediately, even if it notified before. This includes a task that starts in the
+  same minute the other one is finished.
 - **Delay** leaves the task unstarted. It sends no more notifications until the
-  user starts it from the popup.
+  user starts it from the popup or the task editor.
+- Closing the notification leaves the task scheduled. It can still be started from
+  the popup or the task editor.
 - If an unstarted task is moved to a future time, it notifies again at that time.
 - If it is pushed minute by minute behind a task that is running over, it does not
   notify again each time it moves.

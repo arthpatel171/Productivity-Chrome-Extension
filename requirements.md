@@ -14,8 +14,8 @@ companion documents cover the other surfaces:
 ## 1. Principles
 
 - **Today only.** The calendar holds the current local day and resets at midnight.
-- **Actual time, not planned time.** Work counts from when a task is started until it
-  is paused or finished. Unstarted tasks and gaps count as nothing.
+- **Actual time, not planned time.** Work counts from when a task starts until it is paused
+  or finished. Unstarted tasks and gaps count as nothing.
 - **The plan adapts.** When a task runs over or starts late, later tasks move only as
   far as needed.
 - **Local data.** User data stays in the browser. The extension has no access to
@@ -88,7 +88,8 @@ A task has an identifier, title, color, start, end, status, scheduled breaks
   - After the current time: the task becomes active, moves later scheduled tasks back if
     needed, and offers **Extend** or **Finish** again when the new end is reached.
 - Active, extended, and paused tasks offer **Finish Task** and **Pause Task** or
-  **Resume Task**. Tasks that have not started, including delayed tasks, cannot be finished.
+  **Resume Task**. Tasks that have not started, including delayed tasks, offer **Start Task**
+  and cannot be finished.
 - Every existing task offers **Delete Task**, which requires confirmation. The deleted
   task's time becomes free time and contributes nothing to the Activity Breakdown.
 - Enter saves the task. Clicking outside the editor or pressing Escape does not close
@@ -107,6 +108,11 @@ A task has an identifier, title, color, start, end, status, scheduled breaks
 ### 4.4 Starting, delaying, and finishing
 
 - A scheduled task records no time until it is started.
+- When the current time reaches a scheduled task, a notification asks the user to start or
+  delay it. If another task was running over, the user is asked again the moment that task is
+  finished.
+- An unstarted task can be started at any time from the popup or the editor, even if its start
+  notification was closed or hidden.
 - Starting a task moves its start, end, and scheduled breaks to the current time and
   keeps its duration. If it would run past midnight, it ends at the end of the day.
 - A delayed task stays unstarted and is displayed from the current time onward. Several
@@ -279,6 +285,8 @@ at 4:20–4:30 PM. The user starts painting on time and takes a break at 3:45 PM
 - Startup removes tasks from earlier days, schedules alarms, then checks for missed
   notifications.
 - Repeating work uses one-time alarms that are set again each time.
+- Events are handled one at a time, so two that arrive together cannot overwrite each other's
+  changes.
 - Errors are logged to the service worker console.
 
 ## 12. Manual time override
