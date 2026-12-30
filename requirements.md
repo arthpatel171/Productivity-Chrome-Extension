@@ -82,6 +82,11 @@ A task has an identifier, title, color, start, end, status, scheduled breaks
 - A task must end after it starts, on the same day, and must not overlap another
   unfinished task.
 - For an extended task, the end field follows the current time until the user edits it.
+  Saving an edited end time, compared by minute, has these effects:
+  - Before the current time: the task is finished at the entered time.
+  - The current time: the task stays extended.
+  - After the current time: the task becomes active, moves later scheduled tasks back if
+    needed, and offers **Extend** or **Finish** again when the new end is reached.
 - Active, extended, and paused tasks offer **Finish Task** and **Pause Task** or
   **Resume Task**. Tasks that have not started, including delayed tasks, cannot be finished.
 - Every existing task offers **Delete Task**, which requires confirmation. The deleted
@@ -94,7 +99,8 @@ A task has an identifier, title, color, start, end, status, scheduled breaks
 ### 4.3 Colors
 
 - The palette has ten standard colors and a custom color picker.
-- A new task gets a random standard color.
+- A new task gets a random standard color that no task on the calendar uses. Once all ten
+  are used, it gets a random custom color instead.
 - Typing the title of an existing task selects that task's color, unless the user has
   picked a color.
 

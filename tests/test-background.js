@@ -800,6 +800,21 @@ scenario('Task finish: a task that has not started cannot be finished', async ()
   assert.equal(env.task(task.id).start, task.start);
 });
 
+scenario('Task finish: an extended task given a later end alerts again at that time', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const task = makeTask({ status: 'extended', reminded: { end: true }, start: isoAt(t0 - HOUR), end: isoAt(t0 - 10 * MIN) });
+  const later = makeTask({ status: 'scheduled', start: isoAt(t0 + 10 * MIN), end: isoAt(t0 + 40 * MIN) });
+  env.seed({ tasks: [task, later], settings: {}, countdown: { endsAt: null } });
+  await env.onInstalled();
+  await env.save({ tasks: [{ ...task, status: 'active', end: isoAt(t0 + 20 * MIN), reminded: { end: false } }, later] });
+  assert.equal(env.task(later.id).start, isoAt(t0 + 20 * MIN), 'the next task moves behind the new end');
+  assert.equal(env.alarmByName('task-extension-tick'), undefined, 'no longer running over');
+  env.advance(20 * MIN);
+  await env.fireAllDue();
+  assert.deepEqual(env.notification(taskNotifId(task.id, 'end')).buttons, [{ title: 'Extend' }, { title: 'Finish' }]);
+});
+
 scenario('Clicking a task alert body opens the workspace; clicking the timer alert dismisses it', async () => {
   const t0 = baseTime();
   const env = createEnv(t0);

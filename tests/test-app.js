@@ -89,8 +89,18 @@ scenario('Task creation status: tasks entirely in the past are completed', () =>
 
 scenario('New task colors: choose from presets and reuse colors for matching titles', () => {
   const expectedColors = ['#B71C1C', '#E53935', '#FF9800', '#FDD835', '#A7F3D0', '#4CAF50', '#00BCD4', '#2196F3', '#1565C0', '#A855F7'];
-  const selectedColors = expectedColors.map((_, index) => app.randomStandardColor(() => (index + 0.1) / expectedColors.length));
+  const selectedColors = expectedColors.map((_, index) => app.randomUnusedColor([], () => (index + 0.1) / expectedColors.length));
   assert.deepEqual(selectedColors, expectedColors, 'each preset can be chosen by the random selector');
+
+  const usedTasks = expectedColors.slice(1).map(color => ({ color: color.toLowerCase() }));
+  for (const value of [0, 0.5, 0.999]) assert.equal(app.randomUnusedColor(usedTasks, () => value), '#B71C1C', 'only the unused preset is offered');
+  const allUsed = expectedColors.map(color => ({ color }));
+  for (let count = 0; count < 50; count += 1) {
+    const custom = app.randomUnusedColor(allUsed, () => 0.4);
+    assert.match(custom, /^#[0-9A-F]{6}$/);
+    assert.ok(!allUsed.some(task => task.color === custom), 'custom colors are not repeated');
+    allUsed.push({ color: custom });
+  }
 
   const previousTasks = [
     { title: 'Homework', color: '#2196F3' },
@@ -131,8 +141,23 @@ scenario('Task editor end time: extended tasks display current time', () => {
 
   assert.equal(app.taskEditorEnd({ status: 'extended', end: iso(scheduledEnd) }, current), current);
   assert.equal(app.taskEditorEnd({ status: 'active', end: iso(scheduledEnd) }, current), scheduledEnd);
-  assert.equal(app.taskEditorSavedEnd({ status: 'extended', end: iso(scheduledEnd) }, iso(current), false), iso(scheduledEnd));
-  assert.equal(app.taskEditorSavedEnd({ status: 'extended', end: iso(scheduledEnd) }, iso(current), true), iso(current));
+});
+
+scenario('Extended task end edits: earlier finishes, current minute changes nothing, later makes it active', () => {
+  const current = new Date(2026, 11, 26, 11, 15, 40).getTime();
+  const at = (hour, minute) => iso(new Date(2026, 11, 26, hour, minute).getTime());
+  const save = (end, edited = true) => {
+    const task = { status: 'extended', start: at(9, 0), end: at(10, 0), breaks: [], actualBreaks: [{ start: at(10, 30), end: at(11, 10) }] };
+    app.applyExtendedTaskEnd(task, end, edited, current);
+    return task;
+  };
+  const finished = save(at(11, 0));
+  assert.equal(finished.status, 'completed');
+  assert.deepEqual([finished.end, finished.actualEnd, finished.completedAt], [at(11, 0), at(11, 0), at(11, 0)]);
+  assert.equal(finished.actualBreaks[0].end, at(11, 0), 'breaks stop at the entered end');
+  for (const same of [save(at(11, 15)), save(at(11, 0), false)]) assert.deepEqual([same.status, same.end], ['extended', at(10, 0)]);
+  const later = save(at(11, 45));
+  assert.deepEqual([later.status, later.end], ['active', at(11, 45)]);
 });
 
 scenario('Task edits: elapsed break intervals are recorded as actual breaks', () => {

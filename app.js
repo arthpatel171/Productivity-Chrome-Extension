@@ -40,9 +40,28 @@ const defaultTimeOverride = (current = Date.now()) => {
   const selectedMinutes = Math.max(480, Math.min(1320, date.getHours() * 60 + date.getMinutes()));
   return { enabled: false, startMinutes: 480, endMinutes: 1320, selectedMinutes };
 };
-function randomStandardColor(random = Math.random) {
-  const index = Math.min(STANDARD_COLORS.length - 1, Math.floor(random() * STANDARD_COLORS.length));
-  return STANDARD_COLORS[index][1];
+function hueToHex(hue) {
+  // HSL to hex with fixed saturation and lightness, so every hue is readable in both themes.
+  const saturation = 0.7;
+  const lightness = 0.55;
+  const channel = offset => {
+    const position = (offset + hue / 30) % 12;
+    const value = lightness - saturation * Math.min(lightness, 1 - lightness) * Math.max(-1, Math.min(position - 3, 9 - position, 1));
+    return Math.round(value * 255).toString(16).padStart(2, '0');
+  };
+  return `#${channel(0)}${channel(8)}${channel(4)}`.toUpperCase();
+}
+// Picks a standard color no task uses yet, or a new custom color once all are taken.
+function randomUnusedColor(tasks, random = Math.random) {
+  const used = new Set(tasks.map(task => (task.color || '').toUpperCase()));
+  const available = STANDARD_COLORS.map(([, hex]) => hex).filter(hex => !used.has(hex.toUpperCase()));
+  if (available.length) return available[Math.floor(random() * available.length)];
+  const firstHue = Math.floor(random() * 360);
+  for (let step = 0; step < 360; step += 1) {
+    const color = hueToHex((firstHue + step) % 360);
+    if (!used.has(color)) return color;
+  }
+  return hueToHex(firstHue);
 }
 function previousTaskColor(tasks, title, excludeTaskId = null) {
   const normalizedTitle = title.trim().toLowerCase();
@@ -694,8 +713,20 @@ function taskDisplayEnd(task) {
 function taskEditorEnd(task, current = now()) {
   return task.status === 'extended' ? current : new Date(task.end).getTime();
 }
-function taskEditorSavedEnd(task, enteredEnd, endWasEdited) {
-  return task.status === 'extended' && !endWasEdited ? task.end : enteredEnd;
+// Applies an end time saved for an extended task. An end before the current minute finishes
+// the task there, a later end makes it a normal active task, and the current minute (or an
+// unedited field) leaves it extended.
+function applyExtendedTaskEnd(task, enteredEnd, endWasEdited, current = now()) {
+  const minute = value => Math.floor(new Date(value).getTime() / 60000);
+  if (!endWasEdited || minute(enteredEnd) === minute(current)) return;
+  if (minute(enteredEnd) < minute(current)) {
+    task.status = 'completed';
+    setCompletedTaskEnd(task, enteredEnd);
+    task.completedAt = task.end;
+  } else {
+    task.status = 'active';
+    task.end = enteredEnd;
+  }
 }
 function updateExtendedTaskEndField() {
   const form = $('#task-form');
@@ -1530,7 +1561,8 @@ function autoSelectEndPeriod() {
   $('#end-am-btn')?.classList.toggle('is-active', period === 'AM');
   $('#end-pm-btn')?.classList.toggle('is-active', period === 'PM');
 }
-function overlaps(start, end, excludeId = null) { return state.tasks.some(task => task.id !== excludeId && task.status !== 'completed' && new Date(task.start) < end && new Date(task.end) > start); }
+// Extended tasks push later scheduled tasks back, so those do not count as conflicts.
+function overlaps(start, end, edited = null) { return state.tasks.some(task => task.id !== edited?.id && task.status !== 'completed' && !(edited?.status === 'extended' && task.status === 'scheduled' && !task.delayed) && new Date(task.start) < end && new Date(task.end) > start); }
 
 function renderLaps() { $('#lap-list').replaceChildren(...state.stopwatch.laps.map((lap, index) => { const item = document.createElement('label'); item.className = 'lap-row'; item.innerHTML = `<span>Lap ${index + 1} · ${formatDuration(lap.elapsed)}</span>`; const input = document.createElement('input'); input.placeholder = 'Description'; input.value = lap.description || ''; input.addEventListener('input', () => { lap.description = input.value; saveStopwatch(); }); item.appendChild(input); return item; })); }
 function formatDuration(milliseconds) { const seconds = Math.max(0, Math.floor(milliseconds / 1000)); return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(value => String(value).padStart(2, '0')).join(':'); }
@@ -1616,7 +1648,7 @@ function wireEvents() {
     taskBeingEdited = null;
     taskEndInputEdited = false;
     taskColorManuallySelected = false;
-    newTaskColorFallback = randomStandardColor();
+    newTaskColorFallback = randomUnusedColor(state.tasks);
     const form = $('#task-form');
     form.reset();
     form.elements.color.value = newTaskColorFallback;
@@ -1710,7 +1742,7 @@ function wireEvents() {
     if (!sameLocalDay(start, end)) return setStatus('Tasks must start and end on the same day.');
     if (end <= start) return setStatus('End time must be after the start time.');
     if (end.getTime() - start.getTime() >= 86400000) return setStatus('Tasks cannot be longer than one day.');
-    if (overlaps(start, end, taskBeingEdited?.id)) return setStatus('Tasks cannot overlap.');
+    if (overlaps(start, end, taskBeingEdited)) return setStatus('Tasks cannot overlap.');
 
     const values = {
       title: form.elements.title.value.trim(),
@@ -1738,9 +1770,12 @@ function wireEvents() {
     values.actualBreaks = recordedBreaks.actualBreaks;
 
     if (taskBeingEdited) {
-      values.end = taskEditorSavedEnd(taskBeingEdited, values.end, taskEndInputEdited);
+      const wasExtended = taskBeingEdited.status === 'extended';
+      const enteredEnd = values.end;
+      if (wasExtended) values.end = taskBeingEdited.end;
       Object.assign(taskBeingEdited, values);
-      if (taskBeingEdited.status === 'completed') setCompletedTaskEnd(taskBeingEdited, taskBeingEdited.end);
+      if (wasExtended) applyExtendedTaskEnd(taskBeingEdited, enteredEnd, taskEndInputEdited, current.getTime());
+      else if (taskBeingEdited.status === 'completed') setCompletedTaskEnd(taskBeingEdited, taskBeingEdited.end);
       taskBeingEdited.delayed = false;
       taskBeingEdited.reminded = { ...(taskBeingEdited.reminded || {}), start: false, end: false };
       taskBeingEdited.endReached = false;
@@ -2073,5 +2108,5 @@ if (typeof document !== 'undefined') {
   window.addEventListener('pagehide', flushNotesSave);
 } else if (typeof module !== 'undefined' && module.exports) {
   // Node test entry point: expose the pure scheduling helpers without starting the UI.
-  module.exports = { importError, stableJson, mergeById, delayedAnchors, taskElapsedWindow, taskCreationStatus, taskActivityForDay, mergeTaskDurations, randomStandardColor, previousTaskColor, newTaskColorForTitle, taskBreaks, taskBreakEntries, taskDisplayEnd, taskEditorEnd, taskEditorSavedEnd, splitElapsedBreaks, removeLoggedBreaks, breakAmPmDefaults, parseTimeOnDate, normalizeClockInput, shortestEndPeriod, formatDuration, formatElapsedDuration, calendarAxisLabel };
+  module.exports = { importError, stableJson, mergeById, delayedAnchors, taskElapsedWindow, taskCreationStatus, taskActivityForDay, mergeTaskDurations, randomUnusedColor, previousTaskColor, newTaskColorForTitle, taskBreaks, taskBreakEntries, taskDisplayEnd, taskEditorEnd, applyExtendedTaskEnd, splitElapsedBreaks, removeLoggedBreaks, breakAmPmDefaults, parseTimeOnDate, normalizeClockInput, shortestEndPeriod, formatDuration, formatElapsedDuration, calendarAxisLabel };
 }
