@@ -103,7 +103,7 @@ let taskEditorRemovedBreaks = new Set();
 let newTaskColorFallback;
 let taskColorManuallySelected = false;
 const STORAGE_KEYS = ['notes', 'tasks', 'stopwatch', 'countdown', 'settings', 'calendar'];
-let calendarScrollTop = 0;
+let calendarScrollTop = null; // null until the calendar first opens at the current time
 let calendarDay;
 const lastSavedJson = {
   notes: '',
@@ -865,7 +865,7 @@ function renderTasks() {
     calendarDay = todayKey;
     saveCalendar('Calendar start updated');
   }
-  const calendar = $('#day-calendar'); const existingBody = calendar.querySelector('.calendar-day-body'); if (existingBody) calendarScrollTop = existingBody.scrollTop; calendar.replaceChildren(); renderTaskColorChart(); const day = dayBounds(); const configuredStart = state.calendar.visibleStartUserSet ? state.calendar.visibleStart : defaultCalendarStart(state.tasks); const startMinutes = Math.max(0, Math.min(1439, configuredStart)); const endMinutes = 1440; const range = endMinutes - startMinutes;
+  const calendar = $('#day-calendar'); const existingBody = calendar.querySelector('.calendar-day-body'); if (existingBody?.clientHeight) calendarScrollTop = existingBody.scrollTop; calendar.replaceChildren(); renderTaskColorChart(); const day = dayBounds(); const configuredStart = state.calendar.visibleStartUserSet ? state.calendar.visibleStart : defaultCalendarStart(state.tasks); const startMinutes = Math.max(0, Math.min(1439, configuredStart)); const endMinutes = 1440; const range = endMinutes - startMinutes;
   const header = document.createElement('div'); header.className = 'calendar-day-header';
   const dayLabel = document.createElement('strong'); dayLabel.textContent = day.start.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
   header.append(dayLabel, createVisibleTimeEditor(startMinutes)); calendar.appendChild(header);
@@ -886,6 +886,7 @@ function renderTasks() {
 
   body.appendChild(timeline);
   calendar.appendChild(body);
+  if (calendarScrollTop === null) calendarScrollTop = Math.max(0, parseFloat(marker.style.top) - body.clientHeight / 3);
   body.scrollTop = calendarScrollTop;
   body.addEventListener('scroll', () => { calendarScrollTop = body.scrollTop; });
 }
@@ -1706,7 +1707,10 @@ function wireEvents() {
   };
   document.querySelectorAll('.tab').forEach(tab => tab.addEventListener('click', () => {
     document.querySelectorAll('.tab').forEach(item => item.classList.toggle('is-active', item === tab));
+    const calendarWasHidden = !$('#calendar-view').classList.contains('is-visible');
     document.querySelectorAll('.view').forEach(view => view.classList.toggle('is-visible', view.id === tab.dataset.view));
+    const calendarBody = $('.calendar-day-body');
+    if (calendarWasHidden && calendarBody) calendarBody.scrollTop = calendarScrollTop; // lost if redrawn while hidden
     updateTabIndicator(tab);
   }));
   updateTabIndicator(tabs?.querySelector('.tab.is-active'));

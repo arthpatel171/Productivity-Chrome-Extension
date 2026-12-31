@@ -204,7 +204,11 @@ at 4:20–4:30 PM. The user starts painting on time and takes a break at 3:45 PM
 - Tasks use a tint of their color with a colored left edge. The edge is green for
   completed tasks and red for extended tasks. Breaks are striped, except scheduled breaks
   that passed without being taken.
-- The calendar refreshes at least every 30 seconds and keeps its scroll position.
+- The calendar opens scrolled to the current time. It refreshes at least every 30 seconds and
+  keeps its scroll position.
+- In windows wider than 900 pixels, the calendar takes three quarters of the width and the
+  Activity Breakdown one quarter. Both fit the window height, so the page itself does not
+  scroll. In narrower windows the Activity Breakdown is below the calendar.
 
 ### 5.1 Midnight reset
 
@@ -216,7 +220,7 @@ at 4:20–4:30 PM. The user starts painting on time and takes a break at 3:45 PM
 
 ### 5.2 Activity Breakdown
 
-- A donut chart below the calendar shows today's actual work and break time and refreshes
+- A donut chart shows today's actual work and break time and refreshes
   every second.
 - Work is grouped into slices by task color. All breaks share one striped slice.
 - The center shows the total tracked time. Hovering over a slice shows its name, duration,
