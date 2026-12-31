@@ -85,7 +85,7 @@
               <div class="task-input-group">
                 <label for="task-title-input" class="task-field-label">Task Title</label>
                 <div class="custom-input">
-                  <input id="task-title-input" name="title" required placeholder="Enter task title..." class="custom-input-field">
+                  <input id="task-title-input" name="title" required autocomplete="off" placeholder="Enter task title..." class="custom-input-field">
                 </div>
               </div>
 
@@ -125,9 +125,9 @@
 
                 <!-- End Time Group -->
                 <div class="task-time-field">
-                  <span class="task-time-label">End Time</span>
+                  <span class="task-time-label">End Time (optional)</span>
                   <div class="custom-input time-picker-box">
-                    <input name="endTime" id="endTimeInput" type="text" inputmode="numeric" placeholder="hh:mm" pattern="[0-9]{1,2}:[0-9]{2}" class="time-value-input" required>
+                    <input name="endTime" id="endTimeInput" type="text" inputmode="numeric" placeholder="hh:mm" pattern="[0-9]{1,2}:[0-9]{2}" class="time-value-input">
                     <div class="ampm-toggle-switch">
                       <button type="button" id="end-am-btn" class="ampm-btn" tabindex="-1">AM</button>
                       <button type="button" id="end-pm-btn" class="ampm-btn is-active" tabindex="-1">PM</button>

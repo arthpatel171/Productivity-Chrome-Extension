@@ -53,14 +53,15 @@ companion documents cover the other surfaces:
 ### 4.1 Data and statuses
 
 A task has an identifier, title, color, start, end, status, scheduled breaks
-(`breaks`), and actual breaks (`actualBreaks`).
+(`breaks`), and actual breaks (`actualBreaks`). A task without an end time is marked
+`openEnded`.
 
 | Status | Meaning |
 | --- | --- |
 | `scheduled` | Not started. It may also be marked as delayed. |
 | `active` | Being worked on |
 | `paused` | On a break |
-| `extended` | Being worked on past its scheduled end |
+| `extended` | Being worked on past its scheduled end, or without an end time |
 | `completed` | Finished |
 
 ### 4.2 Creating and editing
@@ -69,16 +70,21 @@ A task has an identifier, title, color, start, end, status, scheduled breaks
   editing.
 - The editor contains the title, color, start time, end time, and breaks. Tasks always
   belong to the current day, so there are no date fields.
-- Title, start time, and end time are required. The start defaults to the current time.
+- Title and start time are required. The end time is optional (see 4.8).
+- The start defaults to the beginning of the next free time longer than 10 minutes, from the
+  current time on. If none is left before midnight, it defaults to the current time.
 - Times use a 12-hour clock with AM/PM buttons. Compact entries are formatted when the
   field loses focus: `546` becomes `5:46`, `1207` becomes `12:07`, and `3` becomes
   `3:00`.
-- When times are entered, the end AM/PM is chosen to give the shortest valid duration.
-  The user can change it.
+- AM/PM is predicted when a time is typed, and the user can change it:
+  - **Start:** the closest time from the current minute on, before midnight. If both have
+    passed, or the task has already begun, it is the latest time that has passed.
+  - **End:** the one that gives the shortest valid duration.
 - A new task's status depends on its times:
   - Start is the current minute, or start is past and end is future: `active`
   - Start is in the future: `scheduled`
   - Start and end are both past: `completed`
+  - No end time: `extended` if the start is now or past, otherwise `scheduled`
 - A task must end after it starts, on the same day, and must not overlap any
   other task, including finished ones. Times are compared by the minute. Delayed tasks move
   out of the way instead.
@@ -109,7 +115,7 @@ A task has an identifier, title, color, start, end, status, scheduled breaks
 - The palette has ten standard colors and a custom color picker.
 - A new task gets a random standard color that no task on the calendar uses. Once all ten
   are used, it gets a random custom color instead.
-- Typing the title of an existing task selects that task's color, unless the user has
+- Typing the title of a task on today's calendar selects that task's color, unless the user has
   picked a color.
 
 ### 4.4 Starting, delaying, and finishing
@@ -142,8 +148,8 @@ A task has an identifier, title, color, start, end, status, scheduled breaks
 - Scheduled breaks must fall within the task and must not overlap each other.
 - An actual break starts when the user begins a scheduled break or pauses the task. It
   ends when the user resumes or finishes the task.
-- Pausing during a scheduled break, or before one starts, results in one actual break,
-  not two.
+- When an actual break ends, any scheduled breaks it overlaps are deleted, because it
+  replaces them. Until then they stay, so the reminder to resume still appears.
 - Breaks entered or edited in the editor that are entirely in the past are recorded as actual
   breaks. A scheduled break that was never begun is not, and neither are breaks of a task that
   has not started.
@@ -177,6 +183,16 @@ at 4:20–4:30 PM. The user starts painting on time and takes a break at 3:45 PM
 - **Homework delayed and started at 4:25 PM:** it runs 4:25–5:10 PM, and its break moves
   to 4:30–4:40 PM.
 
+### 4.8 Tasks without an end time
+
+- Once started, the task grows with the current time until the user finishes it, like a task
+  that runs over. It moves later tasks back and never asks to extend or finish.
+- Before it starts, it is drawn 30 minutes long, or shorter if another task or midnight comes
+  first, and is labeled **No end time**.
+- Its breaks can be at any time after its start, before midnight.
+- Entering an end time in the editor makes it an ordinary task. Clearing the end time of an
+  unfinished task removes its end. A finished task needs an end time.
+
 ## 5. Calendar
 
 - The calendar shows the current day on a vertical, scrollable timeline with 30-minute
@@ -186,13 +202,15 @@ at 4:20–4:30 PM. The user starts painting on time and takes a break at 3:45 PM
   of the first task. For example, with a task at 6:01 AM it starts at 6:00 AM.
 - **Day start** overrides this while the workspace stays open on that day.
 - Tasks use a tint of their color with a colored left edge. The edge is green for
-  completed tasks and red for extended tasks. Breaks are striped.
+  completed tasks and red for extended tasks. Breaks are striped, except scheduled breaks
+  that passed without being taken.
 - The calendar refreshes at least every 30 seconds and keeps its scroll position.
 
 ### 5.1 Midnight reset
 
 - At local midnight, all tasks and the calendar view settings are cleared. Notes, timers,
   and other settings are kept.
+- Nothing about a deleted task is kept, including its color, alarms, and notifications.
 - If the browser was closed at midnight, tasks from earlier days are removed the next time
   the service worker schedules tasks, including at browser startup.
 

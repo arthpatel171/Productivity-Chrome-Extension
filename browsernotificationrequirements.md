@@ -66,6 +66,7 @@ and the toolbar popup is covered in
   as work, and an active break stays active and keeps counting as a break.
 - **Finish** completes the task at the current time and ends any active break at the
   same moment.
+- A task without an end time does not show this notification.
 - A task keeps running over until it is finished, even if the notification is
   ignored.
 

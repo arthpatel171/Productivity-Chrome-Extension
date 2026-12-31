@@ -62,10 +62,9 @@ async function getState() {
     settings = result.todoState.settings;
     countdown = result.todoState.countdown;
   }
-  const today = new Date().setHours(0, 0, 0, 0);
-  const validTasks = Array.isArray(tasks) ? tasks.filter(isSingleDayTask) : [];
-  tasks = validTasks.filter(task => new Date(task.start).getTime() >= today);
-  const hasPastDayTasks = tasks.length !== validTasks.length;
+  const storedTasks = Array.isArray(tasks) ? tasks : [];
+  tasks = tasksFromToday(storedTasks);
+  const hasPastDayTasks = tasks.length !== storedTasks.length;
   settings = settings || {};
   settings = { ...settings, silentNotifications: settings.silentNotifications ?? settings.enabled === false };
   countdown = countdown || { endsAt: null };
@@ -131,7 +130,7 @@ async function scheduleAllTasks() {
     if (start > Date.now() && task.status === 'scheduled' && !task.delayed) await chrome.alarms.create(START_ALARM(task.id), { when: start });
     // Finish alerts are only for started tasks that are still unfinished; a task paused
     // mid-break counts as unfinished, so its end alarm must survive the pause.
-    if (['active', 'paused', 'running', 'in-progress'].includes(task.status) && !task.delayed && end > Date.now()) await chrome.alarms.create(END_ALARM(task.id), { when: end });
+    if (['active', 'paused', 'running', 'in-progress'].includes(task.status) && !task.delayed && !task.openEnded && end > Date.now()) await chrome.alarms.create(END_ALARM(task.id), { when: end });
 
     for (const b of task.breaks || []) {
       const bStart = new Date(b.start).getTime();
@@ -258,7 +257,7 @@ async function checkMissedTasks() {
       task.reminded = { ...(task.reminded || {}), start: true };
       await showTaskNotification(task, 'waiting');
     }
-    if (['active', 'paused', 'running', 'in-progress'].includes(task.status) && !task.delayed && end <= current && !task.reminded?.end) {
+    if (['active', 'paused', 'running', 'in-progress'].includes(task.status) && !task.delayed && !task.openEnded && end <= current && !task.reminded?.end) {
       if (task.status === 'paused') task.endReached = true;
       else task.status = 'extended';
       task.reminded = { ...(task.reminded || {}), end: true };

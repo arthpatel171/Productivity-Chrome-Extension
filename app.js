@@ -138,13 +138,15 @@ async function loadState() {
       settings: stored.settings || clone(DEFAULT_STATE.settings),
       calendar: stored.calendar || clone(DEFAULT_STATE.calendar)
     });
+    // Everything was copied, and the old copy would keep deleted tasks.
+    await chrome.storage.local.remove('todoState');
   }
 
   const storedTasks = Array.isArray(stored.tasks) ? stored.tasks : [];
-  const removedInvalidCalendarTasks = storedTasks.some(task => !isSingleDayTask(task));
+  const keptTasks = tasksFromToday(storedTasks);
   state = {
     notes: Array.isArray(stored.notes) && stored.notes.length ? stored.notes : clone(DEFAULT_STATE.notes),
-    tasks: storedTasks.filter(isSingleDayTask),
+    tasks: keptTasks,
     stopwatch: stored.stopwatch || clone(DEFAULT_STATE.stopwatch),
     countdown: stored.countdown || clone(DEFAULT_STATE.countdown),
     settings: {
@@ -169,7 +171,7 @@ async function loadState() {
     lastSavedJson[key] = stableJson(state[key]);
   }
 
-  if (removedInvalidCalendarTasks) await saveSlice('tasks');
+  if (keptTasks.length !== storedTasks.length) await saveSlice('tasks');
 
   renderAll();
   startClockLoops();
@@ -710,8 +712,35 @@ function taskDisplayEnd(task) {
   if (task.status === 'paused') return Math.max(new Date(task.end).getTime(), now());
   return task.status === 'extended' ? now() : new Date(task.end).getTime();
 }
+// Whether the end of a task is the current time: it runs over, or it has no end time.
+function endFollowsNow(task) {
+  return task?.status === 'extended' || Boolean(task?.openEnded && isStarted(task));
+}
 function taskEditorEnd(task, current = now()) {
-  return task.status === 'extended' ? current : new Date(task.end).getTime();
+  return endFollowsNow(task) ? current : new Date(task.end).getTime();
+}
+// Where an unstarted task without an end time is drawn to: 30 minutes, or less if another task
+// or midnight comes first. It has no real end until it is started and finished.
+function openTaskEnd(tasks, start, editedId = null) {
+  const startTime = new Date(start).getTime();
+  const next = tasks.filter(task => task.id !== editedId && !(task.delayed && task.status !== 'completed'))
+    .map(task => new Date(task.start).getTime())
+    .filter(time => Math.floor(time / 60000) > Math.floor(startTime / 60000));
+  return Math.min(startTime + 30 * 60000, new Date(startTime).setHours(23, 59, 59, 999), ...next);
+}
+// The start of the next free time longer than 10 minutes, or the current time if none is left today.
+function nextFreeStart(tasks, current = now()) {
+  const minute = value => Math.floor(value / 60000);
+  const anchors = delayedAnchors(tasks);
+  const taken = tasks.map(task => anchors.get(task.id) || { start: new Date(task.start).getTime(), end: taskDisplayEnd(task) })
+    .sort((first, second) => first.start - second.start);
+  let free = minute(current);
+  for (const slot of taken) {
+    if (minute(slot.end) <= free) continue;
+    if (minute(slot.start) - free > 10) break;
+    free = minute(slot.end);
+  }
+  return minute(new Date(current).setHours(24, 0, 0, 0)) - free > 10 ? free * 60000 : current;
 }
 // Applies an end time saved for a started task. An end before the current minute finishes the
 // task there, the current minute leaves it running over, and a later end makes an extended
@@ -739,7 +768,7 @@ function reopenCompletedTask(task, current = now()) {
 }
 function updateExtendedTaskEndField() {
   const form = $('#task-form');
-  if (!form || form.hidden || !taskBeingEdited || taskBeingEdited.status !== 'extended' || taskEndInputEdited) return;
+  if (!form || form.hidden || !endFollowsNow(taskBeingEdited) || taskEndInputEdited) return;
   const endInput = form.elements.endTime;
   if (document.activeElement === endInput || document.activeElement === $('#end-am-btn') || document.activeElement === $('#end-pm-btn')) return;
   setTimeFields(form, 'end', new Date(taskEditorEnd(taskBeingEdited)));
@@ -759,6 +788,7 @@ function taskElapsedWindow(task, current = now()) {
   return Number.isFinite(start) && Number.isFinite(end) && end > start ? { start, end } : null;
 }
 function taskCreationStatus(start, end, current, startsNow) {
+  if (!end) return startsNow || start <= current ? 'extended' : 'scheduled';
   if (start < current && end < current) return 'completed';
   if (start <= current && end > current) return 'active';
   return startsNow ? 'active' : 'scheduled';
@@ -809,8 +839,13 @@ function appendOngoingPause(task, breaks, end, current = now()) {
   }
   return breaks;
 }
-function taskBreaks(task, end) {
-  return mergeBreakIntervals(appendOngoingPause(task, parseBreakIntervals([...(task.breaks || []), ...(task.actualBreaks || [])]), end));
+// Breaks drawn on the calendar. Once a task has begun, a scheduled break that passed without
+// being taken was work, so it is left out. Older tasks without actual breaks keep theirs.
+function taskBreaks(task, end, current = now()) {
+  const begun = isStarted(task) || task.status === 'completed';
+  const planned = parseBreakIntervals(task.breaks || [])
+    .filter(item => !begun || !Array.isArray(task.actualBreaks) || item.end > current);
+  return mergeBreakIntervals(appendOngoingPause(task, [...planned, ...parseBreakIntervals(task.actualBreaks || [])], end, current));
 }
 function taskActualBreaks(task, end, current = now()) {
   const intervals = Array.isArray(task.actualBreaks) ? task.actualBreaks : task.breaks || [];
@@ -819,6 +854,12 @@ function taskActualBreaks(task, end, current = now()) {
 function renderTasks() {
   const todayKey = localDayKey();
   if (calendarDay !== todayKey) {
+    // The service worker clears storage at midnight. Nothing from the old day may linger here.
+    state.tasks = tasksFromToday(state.tasks);
+    if (taskBeingEdited && !state.tasks.includes(taskBeingEdited)) {
+      taskBeingEdited = null;
+      $('#task-form').hidden = true;
+    }
     state.calendar.visibleStart = defaultCalendarStart(state.tasks);
     state.calendar.visibleStartUserSet = false;
     calendarDay = todayKey;
@@ -1062,7 +1103,7 @@ function renderTaskEvent(events, task, dayStart, visibleStart, visibleEnd, ancho
   });
   if (cursor < end) segments.push({ start: cursor, end, type: 'work' });
   segments.forEach(segment => { const part = document.createElement('div'); part.className = `calendar-event-segment ${segment.type}`; part.style.top = `${(segment.start - start) / 60000 * CALENDAR_PIXELS_PER_MINUTE}px`; part.style.height = `${(segment.end - segment.start) / 60000 * CALENDAR_PIXELS_PER_MINUTE}px`; event.appendChild(part); });
-  const label = document.createElement('div'); label.className = 'calendar-event-label'; label.innerHTML = `<strong>${escapeHtml(task.title)}</strong><span>${formatClock(new Date(start))} - ${formatClock(new Date(end))}</span>`; event.appendChild(label);
+  const label = document.createElement('div'); label.className = 'calendar-event-label'; label.innerHTML = `<strong>${escapeHtml(task.title)}</strong><span>${formatClock(new Date(start))} - ${task.openEnded && !isStarted(task) ? 'No end time' : formatClock(new Date(end))}</span>`; event.appendChild(label);
   event.title = task.title; event.tabIndex = 0; event.addEventListener('click', () => editTask(task)); event.addEventListener('keydown', keyboardEvent => { if (keyboardEvent.key === 'Enter' || keyboardEvent.key === ' ') { keyboardEvent.preventDefault(); editTask(task); } }); events.appendChild(event);
 }
 function setTaskAmPm(type, period, userInitiated = true) {
@@ -1074,7 +1115,7 @@ function setTaskAmPm(type, period, userInitiated = true) {
     $('#start-pm-btn')?.classList.toggle('is-active', period === 'PM');
     autoSelectEndPeriod();
   } else {
-    if (userInitiated && taskBeingEdited?.status === 'extended') taskEndInputEdited = true;
+    if (userInitiated && endFollowsNow(taskBeingEdited)) taskEndInputEdited = true;
     form.elements.endPeriod.value = period;
     $('#end-am-btn')?.classList.toggle('is-active', period === 'AM');
     $('#end-pm-btn')?.classList.toggle('is-active', period === 'PM');
@@ -1112,7 +1153,7 @@ function editTask(task) {
   form.elements.color.value = task.color || '#A855F7';
   syncTaskColorPicker();
   setTimeFields(form, 'start', new Date(task.start));
-  setTimeFields(form, 'end', new Date(taskEditorEnd(task)));
+  setEndField(form, task);
   $('#task-form-heading').textContent = 'Edit Task';
   $('#delete-task').style.display = 'inline-flex';
   updateTaskEditorSummary(new Date(task.start));
@@ -1362,7 +1403,7 @@ function updateTaskEditorSummary(taskDate = currentDate()) {
   const end = endInput ? parseTimeOnDate(taskDate, endInput, form.elements.endPeriod.value) : null;
   if (!start || !end || end <= start) {
     $('#schedule-summary-text').textContent = start ? `Today, ${formatClock(start)}` : 'Today';
-    $('#schedule-duration').textContent = '--';
+    $('#schedule-duration').textContent = start && !endInput ? 'No end time' : '--';
     return;
   }
   $('#schedule-summary-text').textContent = `Today, ${formatClock(start)} – ${formatClock(end)}`;
@@ -1537,6 +1578,11 @@ function setTimeFields(form, prefix, date) {
   $(`#${prefix}-am-btn`)?.classList.toggle('is-active', period === 'AM');
   $(`#${prefix}-pm-btn`)?.classList.toggle('is-active', period === 'PM');
 }
+// An unstarted task without an end time shows an empty end field.
+function setEndField(form, task) {
+  setTimeFields(form, 'end', new Date(taskEditorEnd(task)));
+  if (task.openEnded && !isStarted(task)) form.elements.endTime.value = '';
+}
 function parseTimeOnDate(date, timeValue, period) { const match = String(timeValue).trim().match(/^(\d{1,2}):([0-5]\d)$/); if (!match || Number(match[1]) < 1 || Number(match[1]) > 12) return null; const result = new Date(date); result.setHours((Number(match[1]) % 12) + (period === 'PM' ? 12 : 0), Number(match[2]), 0, 0); return isValidDate(result) ? result : null; }
 function normalizeClockInput(value) {
   const raw = String(value).trim();
@@ -1561,6 +1607,25 @@ function shortestEndPeriod(date, startTime, startPeriod, endTime) {
     .filter(candidate => candidate.end && candidate.end > start)
     .sort((first, second) => first.end - second.end)[0]?.period || null;
 }
+// Picks AM or PM for a typed start: the first one from the current minute on. If both have passed,
+// or the task has already begun, it is the latest one that has passed.
+function nearestStartPeriod(date, startTime, current = now(), begun = false) {
+  const minute = Math.floor(current / 60000) * 60000;
+  const options = ['AM', 'PM'].map(period => ({ period, time: parseTimeOnDate(date, startTime, period)?.getTime() }));
+  if (options.some(option => option.time === undefined)) return null;
+  const ahead = options.filter(option => option.time >= minute);
+  const passed = options.filter(option => option.time <= current);
+  return ((begun ? passed.at(-1) : ahead[0]) || ahead[0] || passed.at(-1)).period;
+}
+function autoSelectStartPeriod() {
+  const form = $('#task-form');
+  const begun = Boolean(taskBeingEdited) && (isStarted(taskBeingEdited) || taskBeingEdited.status === 'completed');
+  const period = nearestStartPeriod(taskBeingEdited ? new Date(taskBeingEdited.start) : currentDate(), form.elements.startTime.value, now(), begun);
+  if (!period) return;
+  form.elements.startPeriod.value = period;
+  $('#start-am-btn')?.classList.toggle('is-active', period === 'AM');
+  $('#start-pm-btn')?.classList.toggle('is-active', period === 'PM');
+}
 function autoSelectEndPeriod() {
   const form = $('#task-form');
   if (!form) return;
@@ -1573,12 +1638,12 @@ function autoSelectEndPeriod() {
 }
 function sameMinute(first, second) { return Math.floor(new Date(first).getTime() / 60000) === Math.floor(new Date(second).getTime() / 60000); }
 // Whether a task would overlap another one, compared by the minutes shown. Delayed tasks move
-// out of the way, as do scheduled ones behind an extended task, so those are not conflicts.
+// out of the way, as do scheduled ones behind a started task, so those are not conflicts.
 function overlaps(tasks, start, end, edited = null, current = now()) {
   const minute = value => Math.floor(new Date(value).getTime() / 60000);
   return tasks.some(task => {
     if (task.id === edited?.id || (task.delayed && task.status !== 'completed')) return false;
-    if (edited?.status === 'extended' && task.status === 'scheduled') return false;
+    if (edited && isStarted(edited) && task.status === 'scheduled') return false;
     const otherStart = minute(task.start);
     // A task running over takes up the time until now. One that starts during it ends it instead.
     const runsUntil = isStarted(task) && minute(end) <= minute(current) ? Math.max(minute(task.end), minute(current)) : minute(task.end);
@@ -1651,9 +1716,11 @@ function wireEvents() {
   $('#end-am-btn')?.addEventListener('click', () => setTaskAmPm('end', 'AM'));
   $('#end-pm-btn')?.addEventListener('click', () => setTaskAmPm('end', 'PM'));
 
+  // Only tasks on today's calendar affect the color of a new one.
+  const calendarTasks = () => state.tasks.filter(task => sameLocalDay(new Date(task.start), currentDate()));
   $('#task-title-input').addEventListener('input', event => {
     const color = newTaskColorForTitle(
-      state.tasks,
+      calendarTasks(),
       event.currentTarget.value,
       taskBeingEdited ? null : newTaskColorFallback,
       taskColorManuallySelected,
@@ -1670,13 +1737,13 @@ function wireEvents() {
     taskBeingEdited = null;
     taskEndInputEdited = false;
     taskColorManuallySelected = false;
-    newTaskColorFallback = randomUnusedColor(state.tasks);
+    newTaskColorFallback = randomUnusedColor(calendarTasks());
     const form = $('#task-form');
     form.reset();
     form.elements.color.value = newTaskColorFallback;
     syncTaskColorPicker();
     form.hidden = false;
-    const start = currentDate();
+    const start = new Date(nextFreeStart(state.tasks));
     setTimeFields(form, 'start', start);
     form.elements.endTime.value = '';
     const currentPeriod = start.getHours() >= 12 ? 'PM' : 'AM';
@@ -1727,7 +1794,8 @@ function wireEvents() {
   ['startTime', 'endTime', 'startPeriod', 'endPeriod'].forEach(name => {
     const formControl = document.querySelector(`#task-form [name="${name}"]`);
     const updateTimeFields = () => {
-      if (name === 'endTime' && taskBeingEdited?.status === 'extended') taskEndInputEdited = true;
+      if (name === 'endTime' && endFollowsNow(taskBeingEdited)) taskEndInputEdited = true;
+      if (name === 'startTime') autoSelectStartPeriod();
       if (name === 'startTime' || name === 'endTime') autoSelectEndPeriod();
       updateTaskEditorSummary(taskBeingEdited ? new Date(taskBeingEdited.start) : currentDate());
     };
@@ -1754,21 +1822,29 @@ function wireEvents() {
     const taskDate = taskBeingEdited ? new Date(taskBeingEdited.start) : currentDate();
     const snapshot = taskFormSnapshot();
     const startEdited = !taskBeingEdited || snapshot.start !== taskFormBaseline.start;
-    const endEdited = !taskBeingEdited || (taskBeingEdited.status === 'extended' ? taskEndInputEdited : snapshot.end !== taskFormBaseline.end);
     const enteredStart = parseTimeOnDate(taskDate, form.elements.startTime.value, form.elements.startPeriod.value);
     const endInput = form.elements.endTime.value.trim();
-    if (!endInput) return setStatus('Enter an end time.');
-    const enteredEndTime = parseTimeOnDate(taskDate, endInput, form.elements.endPeriod.value);
+    if (!endInput && taskBeingEdited?.status === 'completed') return setStatus('A finished task needs an end time.');
+    const endEdited = !taskBeingEdited || (!endInput ? !taskBeingEdited.openEnded
+      : endFollowsNow(taskBeingEdited) ? taskEndInputEdited : snapshot.end !== taskFormBaseline.end);
+    // Without an end time, the task runs until the user finishes it.
+    const openEnded = !endInput || Boolean(taskBeingEdited?.openEnded && !endEdited);
+    const enteredEndTime = endInput ? parseTimeOnDate(taskDate, endInput, form.elements.endPeriod.value) : null;
     const current = currentDate();
     // Fields show minutes, so times that were not edited keep their exact values.
-    const end = enteredEndTime && !endEdited ? new Date(taskEditorEnd(taskBeingEdited, current.getTime())) : enteredEndTime;
+    let end = enteredEndTime && !endEdited ? new Date(taskEditorEnd(taskBeingEdited, current.getTime())) : enteredEndTime;
     const startsNow = !taskBeingEdited && enteredStart && enteredStart.getHours() === current.getHours() && enteredStart.getMinutes() === current.getMinutes();
     let start = startsNow ? current : enteredStart && !startEdited ? new Date(taskBeingEdited.start) : enteredStart;
     if (start && startEdited) {
       // A finished task can end partway through the minute this one starts in.
       const endedAt = Math.max(0, ...state.tasks.filter(task => task.id !== taskBeingEdited?.id && task.status === 'completed' && sameMinute(task.end, start))
         .map(task => new Date(task.end).getTime()));
-      if (endedAt > start.getTime() && endedAt < end?.getTime()) start = new Date(endedAt);
+      if (endedAt > start.getTime() && endedAt < (endInput ? end?.getTime() : current.getTime() + 60000)) start = new Date(endedAt);
+    }
+    const begun = taskBeingEdited ? isStarted(taskBeingEdited) : startsNow || start <= current;
+    if (start && !endInput) {
+      if (begun) end = new Date(start.getTime() + 1);
+      else end = new Date(taskBeingEdited?.openEnded && !startEdited ? taskBeingEdited.end : openTaskEnd(state.tasks, start, taskBeingEdited?.id));
     }
 
     if (!start || !end) return setStatus('Enter valid start and end time values.');
@@ -1777,17 +1853,22 @@ function wireEvents() {
     if (end.getTime() - start.getTime() >= 86400000) return setStatus('Tasks cannot be longer than one day.');
     if (taskBeingEdited && startEdited && isStarted(taskBeingEdited) && start > current) return setStatus('A started task cannot start in the future.');
     const staysDelayed = Boolean(taskBeingEdited?.delayed) && !startEdited;
-    if ((startEdited || endEdited) && !staysDelayed && overlaps(state.tasks, start, end, taskBeingEdited)) return setStatus('Tasks cannot overlap.');
+    // A begun task without an end time takes up the time through the current minute.
+    const takenUntil = openEnded && begun ? new Date(Math.max(current.getTime(), start.getTime()) + 60000) : end;
+    if ((startEdited || endEdited) && !staysDelayed && overlaps(state.tasks, start, takenUntil, taskBeingEdited)) return setStatus('Tasks cannot overlap.');
 
     const values = {
       title: form.elements.title.value.trim(),
       color: form.elements.color.value,
       start: start.toISOString(),
-      end: end.toISOString()
+      end: end.toISOString(),
+      openEnded
     };
     if (!values.title) return setStatus('Enter a task title.');
 
-    const breaks = taskBeingEdited
+    const breaks = openEnded
+      ? readBreaks(form, taskDate, start, new Date(new Date(start).setHours(23, 59, 59, 999)))
+      : taskBeingEdited
       ? readBreaks(form, taskDate, start, breakWindowEnd(taskBeingEdited, end), taskBeingEdited.status === 'completed')
       : readBreaks(form, taskDate, start, end);
     if (breaks.error) return setStatus(breaks.error);
@@ -1804,22 +1885,24 @@ function wireEvents() {
     values.actualBreaks = recordedBreaks.actualBreaks;
 
     if (taskBeingEdited) {
-      const wasExtended = taskBeingEdited.status === 'extended';
+      const followedNow = endFollowsNow(taskBeingEdited);
       const enteredEnd = values.end;
-      // An extended task keeps its scheduled end, unless it now starts after it.
-      if (wasExtended) values.end = new Date(taskBeingEdited.end) > start ? taskBeingEdited.end : new Date(Math.max(current.getTime(), start.getTime() + 1)).toISOString();
+      // A task running over keeps its scheduled end, unless it now starts after it.
+      if (followedNow && endInput) values.end = new Date(taskBeingEdited.end) > start ? taskBeingEdited.end : new Date(Math.max(current.getTime(), start.getTime() + 1)).toISOString();
       Object.assign(taskBeingEdited, values);
-      if (isStarted(taskBeingEdited)) applyStartedTaskEnd(taskBeingEdited, enteredEnd, endEdited, current.getTime());
+      if (isStarted(taskBeingEdited) && !endInput) {
+        if (taskBeingEdited.status !== 'paused') taskBeingEdited.status = 'extended';
+      } else if (isStarted(taskBeingEdited)) applyStartedTaskEnd(taskBeingEdited, enteredEnd, endEdited, current.getTime());
       else if (taskBeingEdited.status === 'completed') {
         if (startEdited || endEdited) reopenCompletedTask(taskBeingEdited, current.getTime());
         if (taskBeingEdited.status === 'completed') setCompletedTaskEnd(taskBeingEdited, taskBeingEdited.end);
       }
       // Only new times cancel a delay or alert again.
       if (startEdited) taskBeingEdited.delayed = false;
-      taskBeingEdited.reminded = { ...(taskBeingEdited.reminded || {}), ...(startEdited && { start: false }), ...(endEdited && { end: false }) };
+      taskBeingEdited.reminded = { ...(taskBeingEdited.reminded || {}), ...(startEdited && { start: false }), ...(endEdited && { end: openEnded && begun }) };
       if (endEdited) taskBeingEdited.endReached = false;
     } else {
-      const status = taskCreationStatus(start, end, current, startsNow);
+      const status = taskCreationStatus(start, openEnded ? null : end, current, startsNow);
       const completedAt = status === 'completed' ? end.toISOString() : null;
       state.tasks.push({
         id: crypto.randomUUID(),
@@ -1829,7 +1912,8 @@ function wireEvents() {
         ...(completedAt ? { actualEnd: completedAt } : {}),
         breaks: values.breaks || [],
         actualBreaks: values.actualBreaks,
-        pausedAt: null
+        pausedAt: null,
+        ...(openEnded && begun ? { reminded: { end: true } } : {})
       });
     }
 
@@ -1930,7 +2014,7 @@ function syncTaskFormWithTask(task) {
   syncTaskColorPicker();
   if (!edited.includes('start')) setTimeFields(form, 'start', new Date(task.start));
   taskEndInputEdited = edited.includes('end');
-  if (!taskEndInputEdited) setTimeFields(form, 'end', new Date(taskEditorEnd(task)));
+  if (!taskEndInputEdited) setEndField(form, task);
   if (!edited.includes('breaks')) {
     taskEditorRemovedBreaks = new Set();
     renderBreakEditor(task);
@@ -2124,7 +2208,7 @@ function handleStorageChanges(changes) {
     const newJson = stableJson(newTasks);
     if (!isOwnWrite('tasks', newJson)) {
       lastSavedJson.tasks = newJson;
-      state.tasks = Array.isArray(newTasks) ? newTasks : [];
+      state.tasks = Array.isArray(newTasks) ? tasksFromToday(newTasks) : [];
       if (taskBeingEdited) {
         const updated = state.tasks.find(t => t.id === taskBeingEdited.id);
         if (!updated) {
@@ -2173,5 +2257,5 @@ if (typeof document !== 'undefined') {
   window.addEventListener('pagehide', flushNotesSave);
 } else if (typeof module !== 'undefined' && module.exports) {
   // Node test entry point: expose the pure scheduling helpers without starting the UI.
-  module.exports = { importError, stableJson, mergeById, delayedAnchors, taskElapsedWindow, taskCreationStatus, taskActivityForDay, mergeTaskDurations, randomUnusedColor, previousTaskColor, newTaskColorForTitle, taskBreaks, taskBreakEntries, taskDisplayEnd, taskEditorEnd, applyStartedTaskEnd, reopenCompletedTask, overlaps, splitElapsedBreaks, removeLoggedBreaks, breakAmPmDefaults, parseTimeOnDate, normalizeClockInput, shortestEndPeriod, formatDuration, formatElapsedDuration, calendarAxisLabel };
+  module.exports = { importError, stableJson, mergeById, delayedAnchors, taskElapsedWindow, taskCreationStatus, taskActivityForDay, mergeTaskDurations, randomUnusedColor, previousTaskColor, newTaskColorForTitle, taskBreaks, taskBreakEntries, taskDisplayEnd, taskEditorEnd, applyStartedTaskEnd, reopenCompletedTask, overlaps, openTaskEnd, nextFreeStart, nearestStartPeriod, splitElapsedBreaks, removeLoggedBreaks, breakAmPmDefaults, parseTimeOnDate, normalizeClockInput, shortestEndPeriod, formatDuration, formatElapsedDuration, calendarAxisLabel };
 }

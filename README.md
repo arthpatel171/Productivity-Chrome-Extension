@@ -8,7 +8,7 @@ It is built around **today**: you plan tasks, start them when you actually begin
 
 **Calendar and tasks**
 
-- Plan today's tasks with a title, color, start and end time, and optional breaks.
+- Plan today's tasks with a title, color, start time, and optional end time and breaks.
 - Pause, resume, extend, delay, and finish tasks.
 - Later tasks move back automatically when the current one runs over. Free time is used up first.
 - See actual work and break time in the Activity Breakdown chart, updated every second.
@@ -49,7 +49,7 @@ If the workspace is already open in any browser window, **Open workspace** switc
 
 ### Plan and track tasks
 
-1. In **Calendar**, select **+ New task**, then enter a title, start time, and end time.
+1. In **Calendar**, select **+ New task**, then enter a title and start time. Without an end time, the task runs until you finish it.
 2. A task that starts now begins right away. A later task sends a notification when it is due, asking you to start it.
 3. Click a task on the calendar to edit or delete it. You can also start a task that has not started, and pause or finish one that has. The popup has the same controls: **Start**, **Take a Break**, **Resume**, and **Finish task**.
 

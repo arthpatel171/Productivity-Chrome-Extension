@@ -705,7 +705,7 @@ scenario('Breaks: Snooze repeats the same alert every 5 minutes via self-re-armi
   assert.equal(env.task(task.id).status, 'active', 'Resume returns the task to active work');
   assert.equal(env.notification(breakNotifId(task.id, 'end', breakEnd)), undefined, 'alert cleared on Resume');
   assert.equal(env.alarmByName(`task-break-snooze-${task.id}-${breakEnd}`), undefined, 'snoozing stops on Resume');
-  assert.equal(env.task(task.id).breaks.length, 1, 'the scheduled break remains in the schedule');
+  assert.equal(env.task(task.id).breaks.length, 0, 'the taken break replaces the scheduled one');
   assert.equal(env.task(task.id).actualBreaks.length, 1, 'the taken break is recorded separately');
   noRepeatingAlarms(env);
 });
@@ -1125,4 +1125,72 @@ scenario('Clicking a task alert body opens the workspace; clicking the timer ale
   await env.bodyClick(COUNTDOWN_NOTIF);
   assert.equal(env.notification(COUNTDOWN_NOTIF), undefined, 'body click also ends the timer occurrence');
   assert.equal(env.countdown().dismissed, true);
+});
+
+scenario('Breaks: a break taken from the popup deletes only the scheduled breaks it overlaps', async () => {
+  const t0 = baseTime();
+  const planned = [[5, 20], [40, 50]].map(([start, end]) => ({ start: isoAt(t0 + start * MIN), end: isoAt(t0 + end * MIN) }));
+  const takeBreak = async (minutes, endAction) => {
+    const env = createEnv(t0);
+    const task = makeTask({ status: 'active', start: isoAt(t0 - HOUR), end: isoAt(t0 + HOUR), breaks: planned, actualBreaks: [] });
+    env.seed({ tasks: [task], settings: {}, countdown: { endsAt: null } });
+    await env.onInstalled();
+    await env.send({ type: 'TASK_ACTION', taskId: task.id, action: 'pause' });
+    assert.equal(env.task(task.id).breaks.length, 2, 'kept during the break, so the resume reminder still works');
+    env.advance(minutes * MIN);
+    await env.send({ type: 'TASK_ACTION', taskId: task.id, action: endAction });
+    const saved = env.task(task.id);
+    assert.deepEqual(saved.actualBreaks, [{ start: isoAt(t0), end: isoAt(t0 + minutes * MIN) }]);
+    return { env, saved };
+  };
+  const { env, saved } = await takeBreak(10, 'resume');
+  assert.deepEqual(saved.breaks, [planned[1]], 'the overlapped break is deleted and the later one stays');
+  assert.equal(env.alarmByName(`task-break-end-${saved.id}-${t0 + 20 * MIN}`), undefined, 'its alarm is gone too');
+  assert.equal((await takeBreak(5, 'resume')).saved.breaks.length, 2, 'a break that only touches a scheduled one keeps it');
+  assert.deepEqual((await takeBreak(10, 'finish')).saved.breaks, [], 'finishing during the break also deletes it');
+});
+
+scenario('Extending: a later end on an active or paused task moves the next scheduled task back', async () => {
+  const { overlaps } = require('../app.js');
+  const t0 = baseTime();
+  for (const status of ['active', 'paused']) {
+    const env = createEnv(t0);
+    const task = makeTask({ status, start: isoAt(t0 - HOUR), end: isoAt(t0 + 15 * MIN), pausedAt: status === 'paused' ? isoAt(t0 - MIN) : null });
+    const next = makeTask({ status: 'scheduled', start: isoAt(t0 + 30 * MIN), end: isoAt(t0 + 90 * MIN) });
+    const done = makeTask({ status: 'completed', start: isoAt(t0 - 2 * HOUR), end: isoAt(t0 - HOUR) });
+    const newEnd = isoAt(t0 + 60 * MIN);
+    assert.equal(overlaps([task, next, done], task.start, newEnd, task, t0), false, `${status}: the save is allowed`);
+    assert.equal(overlaps([task, next, done], isoAt(t0 - 90 * MIN), newEnd, task, t0), true, 'finished tasks still conflict');
+    await env.save({ tasks: [{ ...task, end: newEnd }, next, done], settings: {} });
+    assert.deepEqual([env.task(next.id).start, env.task(next.id).end], [newEnd, isoAt(t0 + 2 * HOUR)]);
+  }
+});
+
+scenario('No end time: a started task grows, pushes later tasks, and never asks to finish', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const open = makeTask({ status: 'scheduled', openEnded: true, start: isoAt(t0 + 5 * MIN), end: isoAt(t0 + 35 * MIN) });
+  const next = makeTask({ status: 'scheduled', start: isoAt(t0 + 40 * MIN), end: isoAt(t0 + 60 * MIN) });
+  env.seed({ tasks: [open, next], settings: {}, countdown: { endsAt: null } });
+  await env.onInstalled();
+  await env.send({ type: 'TASK_ACTION', taskId: open.id, action: 'start' });
+  assert.equal(env.task(open.id).status, 'extended');
+  assert.equal(env.task(next.id).start, next.start, 'the placeholder length pushes nothing');
+  await env.send({ type: 'TASK_ACTION', taskId: open.id, action: 'pause' });
+  env.advance(50 * MIN);
+  await env.fireAllDue();
+  await env.onStartup();
+  assert.equal(env.task(next.id).start, isoAt(t0 + 50 * MIN));
+  assert.equal(env.notification(taskNotifId(open.id, 'end')), undefined);
+  await env.send({ type: 'TASK_ACTION', taskId: open.id, action: 'finish' });
+  const done = env.task(open.id);
+  assert.deepEqual([done.status, done.end, done.openEnded], ['completed', isoAt(t0 + 50 * MIN), undefined]);
+});
+
+scenario('Midnight: a task from yesterday that was finished after midnight is also removed', async () => {
+  const t0 = baseTime();
+  const env = createEnv(t0);
+  const old = makeTask({ status: 'completed', start: isoAt(t0 - 14 * HOUR), end: isoAt(t0 - 12 * HOUR) });
+  await env.save({ tasks: [old], settings: {} });
+  assert.deepEqual(env.tasks(), []);
 });

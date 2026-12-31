@@ -53,6 +53,7 @@ data changes.
 | --- | --- | --- |
 | Scheduled | Scheduled end time | **Start** |
 | Active or extended | Scheduled end time | **Finish task** |
+| Scheduled or extended, without an end time | **No end time.** | **Start** or **Finish task** |
 | Paused | **Task is paused.** | **Finish task** |
 | Delayed | **Scheduled start time has passed.** in red | **Start** |
 

@@ -541,3 +541,48 @@ scenario('manifest: MV3, notification-capable, and touches no websites', () => {
   assert.equal(manifest.background.service_worker, 'background.js');
   assert.equal(manifest.action.default_popup, 'popup.html', 'popup is the manually opened surface');
 });
+
+scenario('taskBreaks: scheduled breaks that passed without being taken are not drawn', () => {
+  const at = minute => new Date(2026, 11, 26, 14, minute).getTime();
+  const task = { status: 'active', start: iso(at(0)), end: iso(at(59)), breaks: [{ start: iso(at(10)), end: iso(at(20)) }], actualBreaks: [] };
+  const drawn = (props, minute) => app.taskBreaks({ ...task, ...props }, at(59), at(minute)).length;
+  assert.equal(drawn({}, 15), 1, 'still shown while it can be taken');
+  assert.equal(drawn({}, 20), 0, 'gone once it passes');
+  assert.equal(drawn({ status: 'completed' }, 30), 0);
+  assert.equal(drawn({ status: 'scheduled' }, 30), 1, 'an unstarted task keeps its plan');
+  assert.equal(drawn({ actualBreaks: undefined }, 30), 1, 'older tasks count these as breaks');
+});
+
+scenario('Start AM/PM: the closest time from now on, or the latest passed one', () => {
+  const day = new Date(2026, 11, 26);
+  const pick = (hour, text, begun) => app.nearestStartPeriod(day, text, new Date(2026, 11, 26, hour, 0, 30).getTime(), begun);
+  assert.equal(pick(15, '4:00'), 'PM');
+  assert.equal(pick(9, '10:00'), 'AM');
+  assert.equal(pick(9, '8:00'), 'PM');
+  assert.equal(pick(9, '9:00'), 'AM', 'the current minute counts');
+  assert.equal(pick(11, '12:15'), 'PM');
+  assert.equal(pick(15, '2:00'), 'PM', 'both passed');
+  assert.equal(pick(9, '8:00', true), 'AM', 'a begun task cannot start later');
+  assert.equal(pick(9, '8:'), null);
+});
+
+scenario('New task start: the next free time longer than 10 minutes', () => {
+  const at = (hour, minute = 0) => new Date(2026, 11, 26, hour, minute).getTime();
+  const task = (status, start, end, extra) => ({ id: `${start}`, status, start: iso(start), end: iso(end), ...extra });
+  const free = (...tasks) => app.nextFreeStart(tasks, at(15));
+  assert.equal(free(), at(15));
+  assert.equal(free(task('completed', at(14), at(15))), at(15));
+  assert.equal(free(task('active', at(14), at(16))), at(16));
+  assert.equal(free(task('scheduled', at(16, 10), at(17)), task('active', at(14), at(16))), at(17), 'exactly 10 minutes is too short');
+  assert.equal(free(task('active', at(14), at(16)), task('scheduled', at(16, 11), at(17))), at(16));
+  assert.equal(free(task('active', at(14), at(23, 55))), at(15), 'nothing left today');
+});
+
+scenario('No end time: status and the space drawn before the task starts', () => {
+  const at = (hour, minute = 0) => new Date(2026, 11, 26, hour, minute).getTime();
+  assert.equal(app.taskCreationStatus(new Date(at(14)), null, new Date(at(15)), false), 'extended');
+  assert.equal(app.taskCreationStatus(new Date(at(16)), null, new Date(at(15)), false), 'scheduled');
+  assert.equal(app.openTaskEnd([], at(16)), at(16, 30));
+  assert.equal(app.openTaskEnd([{ id: 'a', status: 'scheduled', start: iso(at(16, 20)) }], at(16)), at(16, 20));
+  assert.ok(app.openTaskEnd([], at(23, 50)) < at(24), 'ends before midnight');
+});
