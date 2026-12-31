@@ -597,3 +597,12 @@ scenario('No end time: status and the space drawn before the task starts', () =>
   assert.equal(app.openTaskEnd([{ id: 'a', status: 'scheduled', start: iso(at(16, 20)) }], at(16)), at(16, 20));
   assert.ok(app.openTaskEnd([], at(23, 50)) < at(24), 'ends before midnight');
 });
+
+scenario('Countdown dial: the ticks show the share of time left', () => {
+  assert.equal(app.countdownShare(10 * MIN, 10 * MIN), 1, 'full at the start');
+  assert.equal(app.countdownShare(10 * MIN - 1000, 10 * MIN), 1, 'one second does not turn off a tick of a long countdown');
+  assert.equal(app.countdownShare(5 * MIN, 10 * MIN), 0.5);
+  assert.equal(app.countdownShare(1000, 10 * MIN), 1 / 60, 'the last tick stays on until the end');
+  assert.equal(app.countdownShare(0, 10 * MIN), 0);
+  assert.equal(app.countdownShare(0, undefined), 0, 'no countdown set');
+});

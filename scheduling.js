@@ -10,6 +10,14 @@ function effectiveNow(settings, actualNow = Date.now()) {
   return date.getTime();
 }
 
+// Places the sun or moon of the page's landscape for the time of day.
+function positionSun(current) {
+  const date = new Date(current);
+  const progress = (date.getHours() * 60 + date.getMinutes()) / 1440;
+  document.documentElement.style.setProperty('--day-progress', progress.toFixed(4));
+  document.documentElement.style.setProperty('--orb-lift', Math.sin(progress * Math.PI).toFixed(4));
+}
+
 function sameLocalDay(first, second) {
   return first.getFullYear() === second.getFullYear() && first.getMonth() === second.getMonth() && first.getDate() === second.getDate();
 }

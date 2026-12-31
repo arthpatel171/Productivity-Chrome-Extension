@@ -30,7 +30,7 @@ It is built around **today**: you plan tasks, start them when you actually begin
 - Browser notifications for tasks, breaks, and timers, with a silent mode.
 - Quick controls in the toolbar popup.
 - Import and export as JSON.
-- Dark and light themes.
+- Dark and light themes, with a sun or moon that crosses the header as your day passes.
 
 > **Tasks are cleared every day.** The calendar holds only the current day and resets at midnight. To keep a record, use **Import/Export > Export Backup** before then. Notes, timers, and settings are not cleared.
 

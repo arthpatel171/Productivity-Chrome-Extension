@@ -88,6 +88,7 @@ function renderStatus() {
     toggle.setAttribute('aria-label', toggle.title);
   }
   const current = effectiveNow(state.settings);
+  positionSun(current);
   const { countdown, stopwatch } = state;
   const addTime = (label, value) => {
     const line = document.createElement('p');
@@ -98,7 +99,7 @@ function renderStatus() {
   if (countdown?.endsAt || countdown?.remaining > 0) addTime('Timer', countdown.endsAt ? countdown.endsAt - current : countdown.remaining);
   if (stopwatch?.startedAt || stopwatch?.elapsed > 0) addTime('Stopwatch', stopwatch.elapsed + (stopwatch.startedAt ? current - stopwatch.startedAt : 0));
   (state.tasks || []).filter(task => task.status !== 'completed').forEach(task => {
-    const item = document.createElement('div'); const color = /^#[0-9a-f]{6}$/i.test(task.color || '') ? task.color : '#2f6fae'; item.style.backgroundColor = color; item.style.borderColor = color; item.className = 'popup-task';
+    const item = document.createElement('div'); const color = /^#[0-9a-f]{6}$/i.test(task.color || '') ? task.color : '#2f6fae'; item.style.setProperty('--task-color', color); item.className = 'popup-task';
     item.innerHTML = `<strong>${escapeHtml(task.title)}</strong><br>Start Time: ${formatDate(task.start)}<br><span class="${task.delayed ? 'late' : ''}">${task.status === 'paused' ? 'Task is paused.' : task.delayed ? 'Scheduled start time has passed.' : task.openEnded ? 'No end time.' : `Scheduled End Time: ${formatDate(task.end)}`}</span>`;
     const started = isStarted(task);
     const action = document.createElement('button'); action.type = 'button'; action.className = 'primary'; action.textContent = started ? 'Finish task' : 'Start'; action.addEventListener('click', () => performTaskAction(task.id, started ? 'finish' : 'start', action)); item.appendChild(action);

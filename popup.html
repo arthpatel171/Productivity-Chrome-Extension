@@ -1,5 +1,15 @@
 <!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Offline Workspace</title><link rel="stylesheet" href="styles.css"></head>
-<body class="popup-page"><main class="popup"><div class="popup-top"><h1>Offline Workspace</h1><button id="task-toggle" class="task-control" type="button" aria-label="No active task" title="No active task" disabled>No active task</button></div><div class="enable-line"><label class="switch-row"><input id="silent-notifications" type="checkbox"> Silent notifications</label><span class="info" tabindex="0" role="img" aria-label="About notification settings">&#9432;<span class="info-tooltip" role="tooltip">Notifications are for timers and task scheduling</span></span></div><button id="open-app" class="primary" type="button">Open workspace</button><section id="popup-status-panel" class="popup-status-panel" aria-live="polite"></section><p id="popup-status" class="status" role="status"></p></main><script src="scheduling.js?v=1.0.0"></script><script src="popup.js?v=1.0.0"></script></body>
+<body class="popup-page">
+<div class="scene" aria-hidden="true">
+  <svg class="scene-stars"><circle cx="3%" cy="18%" r="1.1"/><circle cx="8%" cy="52%" r="0.7"/><circle cx="12%" cy="9%" r="0.9"/><circle cx="17%" cy="34%" r="1.1"/><circle cx="22%" cy="14%" r="0.7"/><circle cx="27%" cy="48%" r="0.9"/><circle cx="31%" cy="8%" r="1.1"/><circle cx="36%" cy="27%" r="0.7"/><circle cx="41%" cy="12%" r="0.9"/><circle cx="46%" cy="40%" r="1.1"/><circle cx="52%" cy="7%" r="0.7"/><circle cx="57%" cy="24%" r="0.9"/><circle cx="61%" cy="46%" r="1.1"/><circle cx="66%" cy="13%" r="0.7"/><circle cx="71%" cy="31%" r="0.9"/><circle cx="76%" cy="8%" r="1.1"/><circle cx="81%" cy="43%" r="0.7"/><circle cx="85%" cy="19%" r="0.9"/><circle cx="90%" cy="33%" r="1.1"/><circle cx="95%" cy="11%" r="0.7"/><circle cx="98%" cy="50%" r="0.9"/><circle cx="14%" cy="60%" r="1.1"/><circle cx="49%" cy="56%" r="0.7"/><circle cx="73%" cy="58%" r="0.9"/></svg>
+  <div class="scene-orb"></div>
+  <svg class="scene-hills" viewBox="0 0 1440 96" preserveAspectRatio="none">
+    <path d="M0 50C120 18 230 8 350 30s210 34 330 8S900 0 1030 22s250 34 410-6v80H0z"/>
+    <path d="M0 62c150-22 270-26 420-4s260 22 400-4 270-26 390-6 170 16 230 8v40H0z"/>
+    <path d="M0 86c190-20 340-22 520-8s330 12 500-4 300-10 420 4v18H0z"/>
+  </svg>
+</div>
+<main class="popup"><div class="popup-top"><h1>Offline Workspace</h1><button id="task-toggle" class="task-control" type="button" aria-label="No active task" title="No active task" disabled style="width:50%">No active task</button></div><div class="enable-line"><label class="switch-row"><input id="silent-notifications" type="checkbox"> Silent notifications</label><span class="info" tabindex="0" role="img" aria-label="About notification settings">&#9432;<span class="info-tooltip" role="tooltip">Notifications are for timers and task scheduling</span></span></div><button id="open-app" class="primary" type="button">Open workspace</button><section id="popup-status-panel" class="popup-status-panel" aria-live="polite"></section><p id="popup-status" class="status" role="status"></p></main><script src="scheduling.js?v=1.0.0"></script><script src="popup.js?v=1.0.0"></script></body>
 </html>

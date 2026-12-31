@@ -158,7 +158,7 @@ async function loadState() {
   };
 
 
-  applyTheme(state.settings.theme, false);
+  applyTheme(state.settings.theme);
   applyBackgroundImage(state.settings.backgroundImageUrl);
   syncTimeOverrideControls();
 
@@ -337,15 +337,21 @@ function setStatus(message) {
   if (status) status.textContent = message;
   if (message) showToast(message);
 }
-function applyTheme(value, animate = true) {
+// Spreads the new theme out from the theme button.
+function switchTheme(value) {
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reducedMotion || !document.startViewTransition) return applyTheme(value);
+  const rect = $('#theme-toggle').getBoundingClientRect();
+  document.documentElement.style.setProperty('--spread-x', `${rect.left + rect.width / 2}px`);
+  document.documentElement.style.setProperty('--spread-y', `${rect.top + rect.height / 2}px`);
+  // Skipped if the tab is hidden meanwhile. The theme is applied either way.
+  document.startViewTransition(() => applyTheme(value)).ready.catch(() => {});
+}
+function applyTheme(value) {
   const current = value === 'light' ? 'light' : 'dark';
   document.documentElement.setAttribute('data-theme', current);
   const toggle = $('#theme-toggle');
   if (toggle) {
-    toggle.textContent = current === 'light' ? '☀️' : '🌙';
-    if (!animate) toggle.style.transition = 'none';
-    toggle.style.transform = current === 'dark' ? 'rotateY(180deg)' : 'rotateY(0deg)';
-    if (!animate) requestAnimationFrame(() => { toggle.style.transition = ''; });
     toggle.setAttribute('aria-label', `Switch to ${current === 'light' ? 'dark' : 'light'} theme`);
     toggle.title = `Switch to ${current === 'light' ? 'dark' : 'light'} theme`;
   }
@@ -368,20 +374,20 @@ function renderNotes() {
   const list = $('#note-list'); const panel = $('#note-editor-panel'); list.replaceChildren();
   state.notes.forEach(note => {
     const row = document.createElement('div'); row.className = 'note-list-row';
-    const item = button(note.title || 'Untitled note', `note-list-item${note.id === activeNoteId ? ' is-active' : ''}`);
+    const item = button(note.title || NOTE_TITLE_PLACEHOLDER, `note-list-item${note.id === activeNoteId ? ' is-active' : ''}`);
     item.addEventListener('click', () => { activeNoteId = note.id; renderNotes(); });
-    const remove = button('🗑️', 'note-delete-button'); remove.title = 'Delete note'; remove.setAttribute('aria-label', `Delete ${note.title || 'untitled note'}`);
+    const remove = button('', 'note-delete-button'); remove.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2M10 11v6M14 11v6"/></svg>'; remove.title = 'Delete note'; remove.setAttribute('aria-label', `Delete ${note.title || NOTE_TITLE_PLACEHOLDER}`);
     remove.addEventListener('click', event => { event.stopPropagation(); deleteNote(note); });
     row.append(item, remove); list.appendChild(row);
   });
   $('#new-note').onclick = () => addNote();
   const note = state.notes.find(item => item.id === activeNoteId) || state.notes[0]; activeNoteId = note.id; panel.replaceChildren();
   const heading = document.createElement('div'); heading.className = 'note-heading';
-  const title = document.createElement('input'); title.className = 'note-title'; title.value = note.title; title.setAttribute('aria-label', 'Note title'); title.addEventListener('input', () => { note.title = title.value; renderNotesListOnly(); queueNotesSave(); });
+  const title = document.createElement('input'); title.className = 'note-title'; title.value = note.title || ''; title.placeholder = NOTE_TITLE_PLACEHOLDER; title.setAttribute('aria-label', 'Note title'); title.addEventListener('input', () => { note.title = title.value; renderNotesListOnly(); queueNotesSave(); });
   heading.append(title); panel.appendChild(heading);
   const blockList = document.createElement('div'); blockList.className = 'note-block-list';
   note.blocks.forEach((block, index) => blockList.appendChild(createBlock(note, block, index, blockList)));
-  const add = button('+', 'primary add-box-button'); add.title = 'Add text box'; add.setAttribute('aria-label', 'Add text box');
+  const add = button('+', 'add-box-button'); add.title = 'Add text box'; add.setAttribute('aria-label', 'Add text box');
   add.addEventListener('click', () => {
     note.blocks.push(newBlock()); saveNotes(); renderNotes();
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -389,13 +395,15 @@ function renderNotes() {
   });
   panel.append(blockList, add);
 }
+// Shown for a note without a title.
+const NOTE_TITLE_PLACEHOLDER = 'New note';
 function addNote() {
-  const note = { id: crypto.randomUUID(), title: 'New note', blocks: [newBlock()] };
-  state.notes.push(note); activeNoteId = note.id; saveNotes(); renderNotes();
+  const note = { id: crypto.randomUUID(), title: '', blocks: [newBlock()] };
+  state.notes.push(note); activeNoteId = note.id; saveNotes(); renderNotes(); $('.note-title').focus();
 }
 function deleteNote(note) {
   if (state.notes.length === 1) return setStatus('At least one note must remain.');
-  if (!confirm(`Delete "${note.title || 'Untitled note'}"?`)) return;
+  if (!confirm(`Delete "${note.title || NOTE_TITLE_PLACEHOLDER}"?`)) return;
   state.notes = state.notes.filter(item => item.id !== note.id);
   if (activeNoteId === note.id) activeNoteId = state.notes[0].id;
   saveNotes('Note deleted'); renderNotes();
@@ -405,7 +413,7 @@ function renderNotesListOnly() {
   const items = $('#note-list').querySelectorAll('.note-list-item');
   state.notes.forEach((note, index) => {
     if (items[index]) {
-      items[index].textContent = note.title || 'Untitled note';
+      items[index].textContent = note.title || NOTE_TITLE_PLACEHOLDER;
       items[index].classList.toggle('is-active', note.id === activeNoteId);
     }
   });
@@ -1149,16 +1157,18 @@ function renderTasks() {
   const body = document.createElement('div'); body.className = 'calendar-day-body';
   const timeline = document.createElement('div'); timeline.className = 'calendar-timeline'; timeline.style.height = `${range * CALENDAR_PIXELS_PER_MINUTE}px`;
   const axis = document.createElement('div'); axis.className = 'calendar-axis';
+  const nowMinute = (now() - day.start.getTime()) / 60000;
   const timelineMarks = [];
   for (let minute = startMinutes; minute < endMinutes; minute += 30) timelineMarks.push(minute);
   timelineMarks.push(endMinutes);
-  for (const minute of timelineMarks) { const label = document.createElement('span'); label.textContent = calendarAxisLabel(minute, endMinutes); label.style.top = `${calendarMinuteOffset(minute, startMinutes)}px`; axis.appendChild(label); }
-  const grid = document.createElement('div'); grid.className = 'calendar-grid'; for (const minute of timelineMarks) { const line = document.createElement('i'); line.style.top = `${calendarMinuteOffset(minute, startMinutes)}px`; grid.appendChild(line); }
+  for (const minute of timelineMarks) { const label = document.createElement('span'); label.textContent = calendarAxisLabel(minute, endMinutes); label.classList.toggle('is-half', minute % 60 !== 0); label.classList.toggle('is-covered', Math.abs(minute - nowMinute) < 10); label.style.top = `${calendarMinuteOffset(minute, startMinutes)}px`; axis.appendChild(label); }
+  const grid = document.createElement('div'); grid.className = 'calendar-grid'; for (const minute of timelineMarks) { const line = document.createElement('i'); line.classList.toggle('is-half', minute % 60 !== 0); line.style.top = `${calendarMinuteOffset(minute, startMinutes)}px`; grid.appendChild(line); }
   const events = document.createElement('div'); events.className = 'calendar-events';
   const delayedSlots = delayedAnchors(state.tasks);
   const taskSlot = task => delayedSlots.get(task.id) || { start: new Date(task.start).getTime(), end: taskDisplayEnd(task) };
   state.tasks.filter(task => isValidDate(task.start) && isValidDate(task.end) && sameLocalDay(new Date(task.start), new Date(task.end)) && sameLocalDay(new Date(task.start), day.start) && new Date(task.start) < day.end && taskSlot(task).end > day.start.getTime() + startMinutes * 60000 && taskSlot(task).start < day.start.getTime() + endMinutes * 60000).forEach(task => renderTaskEvent(events, task, day.start, startMinutes, endMinutes, delayedSlots.get(task.id)));
-  const marker = document.createElement('b'); marker.className = 'current-time-marker'; marker.style.top = `${calendarMinuteOffset((now() - day.start.getTime()) / 60000, startMinutes)}px`;
+  const marker = document.createElement('b'); marker.className = 'current-time-marker'; marker.style.top = `${calendarMinuteOffset(nowMinute, startMinutes)}px`;
+  marker.dataset.time = formatClock(new Date(now())); grid.style.setProperty('--now-top', marker.style.top); positionSun(now());
   timeline.append(axis, grid, events, marker);
 
   body.appendChild(timeline);
@@ -1207,7 +1217,7 @@ function renderTaskColorChart() {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('viewBox', '0 0 220 220'); svg.classList.add('task-chart-svg');
   const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
   const pattern = document.createElementNS('http://www.w3.org/2000/svg', 'pattern'); pattern.id = 'break-pattern'; pattern.setAttribute('width', '12'); pattern.setAttribute('height', '12'); pattern.setAttribute('patternTransform', 'rotate(45)'); pattern.setAttribute('patternUnits', 'userSpaceOnUse');
-  const stripe = document.createElementNS('http://www.w3.org/2000/svg', 'rect'); stripe.setAttribute('width', '6'); stripe.setAttribute('height', '12'); stripe.setAttribute('fill', '#475569'); pattern.appendChild(stripe); defs.appendChild(pattern); svg.appendChild(defs);
+  const stripe = document.createElementNS('http://www.w3.org/2000/svg', 'rect'); stripe.setAttribute('width', '6'); stripe.setAttribute('height', '12'); pattern.appendChild(stripe); defs.appendChild(pattern); svg.appendChild(defs);
   const centerValue = document.createElement('strong'); centerValue.textContent = formatElapsedDuration(totalDuration);
   const centerLabel = document.createElement('span'); centerLabel.textContent = 'Total tracked';
   const center = document.createElement('div'); center.className = 'task-chart-center'; center.append(centerValue, centerLabel);
@@ -1222,7 +1232,7 @@ function renderTaskColorChart() {
     const label = color === 'break' ? 'Breaks' : categoryLabels.get(color) || 'Miscellaneous';
     const showSliceDetails = () => {
       centerValue.textContent = formatElapsedDuration(duration);
-      centerValue.style.color = color === 'break' ? 'var(--muted)' : color;
+      centerValue.style.color = color === 'break' ? 'var(--muted)' : `color-mix(in srgb, ${color} 60%, var(--ink))`;
       centerLabel.textContent = `${label} (${(duration / totalDuration * 100).toFixed(1)}%)`;
       path.classList.add('is-hovered');
     };
@@ -1371,7 +1381,7 @@ function parseClockEditor(editor) {
 function renderTaskEvent(events, task, dayStart, visibleStart, visibleEnd, anchor = null) {
   const slot = anchor || { start: new Date(task.start).getTime(), end: taskDisplayEnd(task) };
   const start = Math.max(slot.start, dayStart.getTime() + visibleStart * 60000); const end = Math.min(slot.end, dayStart.getTime() + visibleEnd * 60000); if (end <= start) return;
-  const event = document.createElement('article'); event.className = `calendar-event task-${task.status || 'scheduled'}${task.status === 'extended' ? ' is-extended' : ''}`; event.style.setProperty('--task-color', task.color || '#234f7d'); event.style.top = `${calendarMinuteOffset((start - dayStart.getTime()) / 60000, visibleStart)}px`; event.style.height = `${(end - start) / 60000 * CALENDAR_PIXELS_PER_MINUTE}px`;
+  const event = document.createElement('article'); event.className = `calendar-event task-${task.status || 'scheduled'}${task.status === 'extended' ? ' is-extended' : ''}`; event.style.setProperty('--task-color', task.color || '#234f7d'); event.style.top = `${calendarMinuteOffset((start - dayStart.getTime()) / 60000, visibleStart)}px`; const height = (end - start) / 60000 * CALENDAR_PIXELS_PER_MINUTE; event.style.height = `${height}px`; event.style.setProperty('--event-height', `${height}px`); event.classList.toggle('is-short', height < 46); event.classList.toggle('is-tiny', height < 18);
   const breaks = taskBreaks(task, end).map(item => ({ start: Math.max(start, item.start), end: Math.min(end, item.end) })).filter(item => item.end > item.start);
   const segments = []; let cursor = start;
   breaks.sort((first, second) => first.start - second.start).forEach(item => {
@@ -1931,8 +1941,12 @@ function overlaps(tasks, start, end, edited = null, current = now()) {
 
 function renderLaps() { $('#lap-list').replaceChildren(...state.stopwatch.laps.map((lap, index) => { const item = document.createElement('label'); item.className = 'lap-row'; item.innerHTML = `<span>Lap ${index + 1} · ${formatDuration(lap.elapsed)}</span>`; const input = document.createElement('input'); input.placeholder = 'Description'; input.value = lap.description || ''; input.addEventListener('input', () => { lap.description = input.value; saveStopwatch(); }); item.appendChild(input); return item; })); }
 function formatDuration(milliseconds) { const seconds = Math.max(0, Math.floor(milliseconds / 1000)); return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(value => String(value).padStart(2, '0')).join(':'); }
-function updateStopwatch() { const elapsed = state.stopwatch.elapsed + (state.stopwatch.startedAt ? now() - state.stopwatch.startedAt : 0); $('#stopwatch-display').textContent = formatDuration(elapsed); $('#stopwatch-toggle').textContent = state.stopwatch.startedAt ? 'Pause' : (state.stopwatch.elapsed ? 'Resume' : 'Start'); }
-function updateCountdown() { const remaining = state.countdown.endsAt ? Math.max(0, state.countdown.endsAt - now()) : state.countdown.remaining; $('#countdown-display').textContent = formatDuration(remaining); $('#countdown-start').textContent = state.countdown.endsAt ? 'Pause' : (remaining > 0 ? 'Resume' : 'Start'); }
+// Shows a time, and lights up a share of the dial around it, from 0 to 1.
+function showDial(output, time, share) { output.textContent = formatDuration(time); output.style.setProperty('--turn', share); }
+// The share of a countdown that is left, in whole ticks of the dial. The last tick stays on until the end.
+function countdownShare(remaining, duration) { return duration > 0 ? Math.min(60, Math.ceil(remaining * 60 / duration)) / 60 : 0; }
+function updateStopwatch() { const elapsed = state.stopwatch.elapsed + (state.stopwatch.startedAt ? now() - state.stopwatch.startedAt : 0); showDial($('#stopwatch-display'), elapsed, Math.floor(elapsed / 1000) % 60 / 60); $('#stopwatch-toggle').textContent = state.stopwatch.startedAt ? 'Pause' : (state.stopwatch.elapsed ? 'Resume' : 'Start'); }
+function updateCountdown() { const remaining = state.countdown.endsAt ? Math.max(0, state.countdown.endsAt - now()) : state.countdown.remaining; if (remaining > 0) state.countdown.duration ||= remaining; /* Older saved countdowns have no duration. */ showDial($('#countdown-display'), remaining, countdownShare(remaining, state.countdown.duration)); $('#countdown-start').textContent = state.countdown.endsAt ? 'Pause' : (remaining > 0 ? 'Resume' : 'Start'); }
 function startClockLoops() {
   clearInterval(stopwatchInterval);
   clearInterval(countdownInterval);
@@ -1966,7 +1980,7 @@ function wireEvents() {
   $('#theme-toggle')?.addEventListener('click', () => {
     const nextTheme = state.settings.theme === 'light' ? 'dark' : 'light';
     state.settings.theme = nextTheme;
-    applyTheme(nextTheme);
+    switchTheme(nextTheme);
     saveSettings();
   });
   $('#theme-select')?.addEventListener('change', event => {
@@ -1991,6 +2005,7 @@ function wireEvents() {
     updateTabIndicator(tab);
   }));
   updateTabIndicator(tabs?.querySelector('.tab.is-active'));
+  document.fonts.ready.then(() => updateTabIndicator(tabs?.querySelector('.tab.is-active')));
   window.addEventListener('resize', () => updateTabIndicator(tabs?.querySelector('.tab.is-active')));
   $('#start-am-btn')?.addEventListener('click', () => setTaskAmPm('start', 'AM'));
   $('#start-pm-btn')?.addEventListener('click', () => setTaskAmPm('start', 'PM'));
@@ -2224,13 +2239,13 @@ function wireEvents() {
       const [hours, minutes, seconds] = ['hours', 'minutes', 'seconds'].map(unit => Number($(`#countdown-${unit}`).value || 0));
       const duration = (hours * 3600 + minutes * 60 + seconds) * 1000;
       if (duration <= 0) return setStatus('Enter a countdown duration.');
-      state.countdown = { endsAt: now() + duration, remaining: 0, alarmActive: false, occurrence: crypto.randomUUID(), dismissed: false };
+      state.countdown = { duration, endsAt: now() + duration, remaining: 0, alarmActive: false, occurrence: crypto.randomUUID(), dismissed: false };
     }
     updateCountdown();
     // Saving makes the service worker set or clear the countdown alarm.
     saveCountdown();
   });
-  $('#countdown-reset').addEventListener('click', () => { state.countdown = { endsAt: null, remaining: 0, alarmActive: false, occurrence: null, dismissed: false }; saveCountdown(); updateCountdown(); });
+  $('#countdown-reset').addEventListener('click', () => { state.countdown = { endsAt: null, remaining: 0, alarmActive: false, occurrence: null, dismissed: false }; ['hours', 'minutes', 'seconds'].forEach(unit => { $(`#countdown-${unit}`).value = 0; }); saveCountdown(); updateCountdown(); });
   wireImportExport();
 }
 function wireImportExport() {
@@ -2250,7 +2265,7 @@ function importError(data) {
   if ('tasks' in data && !data.tasks.every(isSingleDayTask)) return 'calendar tasks must start and end on the same day.';
   if ('stopwatch' in data && !(isObject(data.stopwatch) && Number.isFinite(data.stopwatch.elapsed) && isTime(data.stopwatch.startedAt) &&
     Array.isArray(data.stopwatch.laps) && data.stopwatch.laps.every(isObject))) return 'the stopwatch data is not valid.';
-  if ('countdown' in data && !(isObject(data.countdown) && isTime(data.countdown.endsAt) && isTime(data.countdown.remaining))) return 'the countdown data is not valid.';
+  if ('countdown' in data && !(isObject(data.countdown) && isTime(data.countdown.endsAt) && isTime(data.countdown.remaining) && isTime(data.countdown.duration))) return 'the countdown data is not valid.';
   if (['settings', 'calendar'].some(key => key in data && !isObject(data[key]))) return 'the settings data is not valid.';
   return null;
 }
@@ -2325,7 +2340,7 @@ function syncNotesUI() {
   if (!idsChanged) {
     const renderedButtons = noteList.querySelectorAll('.note-list-item');
     state.notes.forEach((note, index) => {
-      if (renderedButtons[index]?.textContent !== (note.title || 'Untitled note')) {
+      if (renderedButtons[index]?.textContent !== (note.title || NOTE_TITLE_PLACEHOLDER)) {
         idsChanged = true;
       }
     });
@@ -2537,5 +2552,5 @@ if (typeof document !== 'undefined') {
   window.addEventListener('pagehide', flushNotesSave);
 } else if (typeof module !== 'undefined' && module.exports) {
   // Node test entry point: expose the pure scheduling helpers without starting the UI.
-  module.exports = { matchTypingShortcut, importError, stableJson, mergeById, delayedAnchors, taskElapsedWindow, taskCreationStatus, taskActivityForDay, mergeTaskDurations, randomUnusedColor, previousTaskColor, newTaskColorForTitle, taskBreaks, taskBreakEntries, taskDisplayEnd, taskEditorEnd, applyStartedTaskEnd, reopenCompletedTask, overlaps, openTaskEnd, nextFreeStart, nearestStartPeriod, splitElapsedBreaks, removeLoggedBreaks, breakAmPmDefaults, parseTimeOnDate, normalizeClockInput, shortestEndPeriod, formatDuration, formatElapsedDuration, calendarAxisLabel };
+  module.exports = { matchTypingShortcut, importError, stableJson, mergeById, delayedAnchors, taskElapsedWindow, taskCreationStatus, taskActivityForDay, mergeTaskDurations, randomUnusedColor, previousTaskColor, newTaskColorForTitle, taskBreaks, taskBreakEntries, taskDisplayEnd, taskEditorEnd, applyStartedTaskEnd, reopenCompletedTask, overlaps, openTaskEnd, nextFreeStart, nearestStartPeriod, splitElapsedBreaks, removeLoggedBreaks, breakAmPmDefaults, parseTimeOnDate, normalizeClockInput, shortestEndPeriod, formatDuration, countdownShare, formatElapsedDuration, calendarAxisLabel };
 }

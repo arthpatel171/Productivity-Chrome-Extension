@@ -196,7 +196,8 @@ at 4:20–4:30 PM. The user starts painting on time and takes a break at 3:45 PM
 ## 5. Calendar
 
 - The calendar shows the current day on a vertical, scrollable timeline with 30-minute
-  grid lines, at 2 pixels per minute, ending at midnight. A marker shows the current time.
+  grid lines, at 2 pixels per minute, ending at midnight. A marker labeled with the current
+  time shows the present, and the time before it is shaded.
 - Task positions and heights use exact times.
 - The timeline starts at the earliest of 8:00 AM, the current half hour, and the half hour
   of the first task. For example, with a task at 6:01 AM it starts at 6:00 AM.
@@ -234,6 +235,8 @@ at 4:20–4:30 PM. The user starts painting on time and takes a break at 3:45 PM
 
 - Users can create, rename, and delete notes. Deleting asks for confirmation, and the last
   note cannot be deleted.
+- A new note has an empty title with the cursor in it. **New note** is shown as a placeholder until a
+  title is typed.
 - A note contains text boxes. Each has a title and can be added, deleted, collapsed, and
   reordered by dragging its handle. The **+** button below the last text box adds one
   and scrolls to the bottom of the page.
@@ -271,17 +274,21 @@ at 4:20–4:30 PM. The user starts painting on time and takes a break at 3:45 PM
 ### 7.1 Stopwatch
 
 - Supports start, pause, resume, reset, and laps with editable descriptions.
-- Shows `HH:MM:SS`, and keeps counting while the workspace is closed.
+- Shows `HH:MM:SS` in a dial that fills once a minute, and keeps counting while the workspace is
+  closed.
 - The main button matches the saved state after a reload or import.
 - Reset clears the time and all laps.
 
 ### 7.2 Countdown
 
 - Takes hours, minutes, and seconds. A duration of zero is rejected.
+- The ticks around the time show the share of the countdown that is left. All are lit at the
+  start, and none at the end.
 - The main button shows **Start** when no countdown is set, **Pause** while one is running,
   and **Resume** while one is paused.
 - A paused countdown keeps its remaining time, including after a reload, and does not notify.
-- Only one countdown can run at a time. **Reset** clears it.
+- Only one countdown can run at a time. **Reset** clears it and sets the
+  hours, minutes, and seconds fields to 0.
 - It can complete while the workspace is closed. If the browser is closed, it completes at
   the next startup.
 
@@ -289,8 +296,11 @@ at 4:20–4:30 PM. The user starts painting on time and takes a break at 3:45 PM
 
 - Dark is the default theme, and light is available from the header. The choice applies to
   the workspace and popup and is saved.
+- The header shows a landscape, by day in the light theme and by night in the dark theme. Its
+  sun or moon crosses the sky from midnight to midnight, following the current time.
+- Text keeps a contrast of at least 4.5:1 on every standard task color, in both themes.
 - Animations are reduced when the system requests reduced motion.
-- A background image embedded in imported settings is applied to the workspace. Links to
+- A background image embedded in imported settings replaces the landscape in the workspace. Links to
   web images are blocked, and there is no control for entering one.
 
 ## 9. Import and export
