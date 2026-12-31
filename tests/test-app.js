@@ -453,6 +453,17 @@ scenario('Started task end edits: an earlier end finishes an active or paused ta
   assert.equal(save({ status: 'paused', pausedAt: at(13, 40) }, at(15, 0)).status, 'paused');
 });
 
+scenario('Notes: Markdown shortcuts match only complete markers at the caret', () => {
+  const inline = text => { const match = app.matchTypingShortcut(text); return match && [match.command, match.start]; };
+  assert.deepEqual(inline('a **bold**'), ['bold', 2]);
+  assert.deepEqual(inline('*it*'), ['italic', 0]);
+  assert.deepEqual(inline('_it_'), ['italic', 0]);
+  assert.deepEqual(inline('~~old~~'), ['strikeThrough', 0]);
+  ['**bold*', '2 * 3 *', '****', 'snake_case_', '__init__', 'a # ', 'x - ', '#### '].forEach(text => assert.equal(inline(text), null, text));
+  assert.deepEqual(app.matchTypingShortcut('##\u00a0').block, ['formatBlock', 'h2']);
+  assert.deepEqual(app.matchTypingShortcut('> ').block, ['formatBlock', 'blockquote']);
+  assert.deepEqual(app.matchTypingShortcut('1) ').block, ['insertOrderedList']);
+});
 scenario('Saved notes: key order is ignored and open editors keep their note objects', () => {
   assert.equal(app.stableJson({ b: 1, a: [{ d: 1, c: 2 }] }), app.stableJson({ a: [{ c: 2, d: 1 }], b: 1 }));
   assert.notEqual(app.stableJson({ a: [1, 2] }), app.stableJson({ a: [2, 1] }));

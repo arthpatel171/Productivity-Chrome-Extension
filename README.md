@@ -17,6 +17,7 @@ It is built around **today**: you plan tasks, start them when you actually begin
 
 - Keep multiple notes, each made of text boxes you can reorder and collapse.
 - Format selected text with fonts, sizes, colors, highlights, bold, italic, underline, and lists.
+- Type Markdown such as `**bold**`, `*italic*`, `## ` or `> ` and see it formatted right away.
 - Paste and resize images.
 
 **Time tools**
@@ -31,7 +32,7 @@ It is built around **today**: you plan tasks, start them when you actually begin
 - Import and export as JSON.
 - Dark and light themes.
 
-> **Tasks are cleared every day.** The calendar holds only the current day and resets at midnight. To keep a record, use **Import/Export > Export schedules** before then. Notes, timers, and settings are not cleared.
+> **Tasks are cleared every day.** The calendar holds only the current day and resets at midnight. To keep a record, use **Import/Export > Export Backup** before then. Notes, timers, and settings are not cleared.
 
 ## Installation
 

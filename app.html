@@ -16,11 +16,7 @@
       <div class="header-actions header-tools">
         <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Toggle theme">☀️</button>
         <details class="import-export"><summary>Import/Export</summary><div class="header-actions">
-        <button id="export-all" type="button">Export backup</button><label class="file-button">Import backup<input id="import-all" type="file" accept="application/json"></label>
-        <button id="export-notes" type="button">Export notes</button><label class="file-button">Import notes<input id="import-notes" type="file" accept="application/json"></label>
-        <button id="export-tasks" type="button">Export schedules</button><label class="file-button">Import schedules<input id="import-tasks" type="file" accept="application/json"></label>
-        <button id="export-settings" type="button">Export settings</button><label class="file-button">Import settings<input id="import-settings" type="file" accept="application/json"></label>
-        <button id="export-timers" type="button">Export timers</button><label class="file-button">Import timers<input id="import-timers" type="file" accept="application/json"></label>
+        <button id="export-all" type="button">Export Backup</button><label class="file-button">Import Backup<input id="import-all" type="file" accept="application/json"></label>
         </div></details>
       </div>
     </header>
@@ -36,17 +32,16 @@
       </div>
     </section>
 
-    <nav class="tabs" aria-label="Workspace sections">
+    <nav class="tabs" aria-label="Workspace sections" style="width:100%; overflow: hidden;">
       <span class="tab-indicator" aria-hidden="true"></span>
-      <button class="tab is-active" type="button" data-view="calendar-view">Calendar</button>
-      <button class="tab" type="button" data-view="notes-view">Notes</button>
-      <button class="tab" type="button" data-view="time-view">Time tools</button>
+      <button class="tab is-active" type="button" data-view="calendar-view" style="width:33%">Calendar</button>
+      <button class="tab" type="button" data-view="notes-view" style="width:33%">Notes</button>
+      <button class="tab" type="button" data-view="time-view" style="width:33%">Time tools</button>
     </nav>
 
     <section id="calendar-view" class="view is-visible">
       <div class="section-heading">
-        <div><p class="eyebrow">Plan the day</p><h2>Calendar and tasks</h2></div>
-        <button id="new-task" class="primary" type="button">+ New task</button>
+        <div><p class="eyebrow">Plan the day</p></div>
       </div>
 
       <!-- Task Editor Modal Backdrop -->
@@ -180,14 +175,14 @@
       </form>
 
       <div class="calendar-layout">
-        <div id="day-calendar" class="day-calendar" aria-label="Today's calendar"></div>
+        <div id="day-calendar" class="day-calendar" aria-label="Today's calendar"><button id="new-task" class="primary" type="button">+ New task</button></div>
         <section id="task-color-chart" class="task-color-chart" aria-label="Task time by color"></section>
       </div>
     </section>
 
     <section id="notes-view" class="view">
       <div class="section-heading">
-        <div><p class="eyebrow">Write freely</p><h2>Notes</h2></div>
+        <div><p class="eyebrow">Write freely</p></div>
       </div>
       <div class="notes-layout">
         <aside class="note-sidebar" aria-label="Notes"><h2>My Notes</h2><button id="new-note" class="add-note-button" type="button" aria-label="Add new note">+ New Note</button><div id="note-list" class="note-list"></div></aside>
@@ -196,7 +191,7 @@
     </section>
 
     <section id="time-view" class="view">
-      <div class="section-heading"><div><p class="eyebrow">Keep momentum</p><h2>Time tools</h2></div></div>
+      <div class="section-heading"><div><p class="eyebrow">Keep momentum</p></div></div>
       <div class="tool-grid">
         <section class="tool-panel"><h3>Stopwatch</h3><output id="stopwatch-display">00:00:00</output><div class="button-row"><button id="stopwatch-toggle" class="primary" type="button">Start</button><button id="stopwatch-reset" type="button">Reset</button><button id="lap-button" type="button">Lap</button></div><div id="lap-list" class="lap-list"></div></section>
         <section class="tool-panel"><h3>Countdown</h3><div class="countdown-inputs"><label>Hours<input id="countdown-hours" type="number" min="0" step="1" value="0"></label><label>Minutes<input id="countdown-minutes" type="number" min="0" step="1" value="0"></label><label>Seconds<input id="countdown-seconds" type="number" min="0" max="59" step="1" value="0"></label></div><output id="countdown-display">00:00:00</output><div class="button-row"><button id="countdown-start" class="primary" type="button">Start</button><button id="countdown-reset" type="button">Reset</button></div></section>

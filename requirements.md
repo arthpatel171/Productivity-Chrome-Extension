@@ -66,7 +66,7 @@ A task has an identifier, title, color, start, end, status, scheduled breaks
 
 ### 4.2 Creating and editing
 
-- **+ New task** opens the editor. Clicking a task on the calendar opens it for
+- **+ New task**, in the calendar's top banner, opens the editor. Clicking a task on the calendar opens it for
   editing.
 - The editor contains the title, color, start time, end time, and breaks. Tasks always
   belong to the current day, so there are no date fields.
@@ -235,18 +235,28 @@ at 4:20–4:30 PM. The user starts painting on time and takes a break at 3:45 PM
 - Users can create, rename, and delete notes. Deleting asks for confirmation, and the last
   note cannot be deleted.
 - A note contains text boxes. Each has a title and can be added, deleted, collapsed, and
-  reordered by dragging its handle.
+  reordered by dragging its handle. The **+** button below the last text box adds one
+  and scrolls to the bottom of the page.
 
 ### 6.1 Formatting
 
 - The toolbar offers bold, italic, underline, bulleted and numbered lists, font, font size,
   text color, and highlight color.
+- Toolbar buttons for formats in use at the caret have a blue border.
 - Font, size, and color changes apply only to selected text. With a caret and no selection,
   they apply to text typed next.
 - If a text box is empty or has not been clicked into, font and size set its default.
 - The font list shows up to eight recently used fonts first.
-- At the start of a line, `# ` creates a heading, `* ` or `- ` a bulleted list, and `1. ` or
-  `1) ` a numbered list.
+- The text color button shows the color at the caret. It opens a palette with standard colors,
+  up to five recent custom colors, a custom color picker, and an option to remove the color.
+- The highlight button applies the last used highlight color, shown as a bar on the button, or
+  removes it from text that already has it. Its arrow opens a grid of 15 colors and
+  **No Color**. Text without its own color turns black or white to stay readable.
+- Markdown is formatted as it is typed:
+  - At the start of a line, `# `, `## `, and `### ` create headings, `> ` a quote, `* ` or
+    `- ` a bulleted list, and `1. ` or `1) ` a numbered list.
+  - `**bold**`, `*italic*` or `_italic_`, and `~~strikethrough~~` format the enclosed text.
+  - Undo brings back the typed characters. Enter on an empty quote line ends the quote.
 
 ### 6.2 Pasting
 
@@ -285,9 +295,9 @@ at 4:20–4:30 PM. The user starts painting on time and takes a break at 3:45 PM
 
 ## 9. Import and export
 
-- Users can export and import JSON files for a full backup, notes, schedules, settings, or
-  timers.
-- Importing replaces the matching notes, tasks, or timers. Settings are merged with current
+- The menu has two buttons, **Export Backup** and **Import Backup**. A backup is one JSON
+  file with all notes, tasks, timers, and settings.
+- Importing replaces the notes, tasks, and timers found in the file. Settings are merged with current
   settings.
 - Invalid JSON and damaged or incomplete data are rejected without changing anything, as
   are schedules with a task that crosses midnight.

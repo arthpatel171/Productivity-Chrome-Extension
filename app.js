@@ -83,10 +83,10 @@ function currentDate() { return new Date(state ? effectiveNow(state.settings) : 
 function localDayKey(date = currentDate()) { return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`; }
 function defaultCalendarStart(tasks = []) { const current = currentDate(); const currentMinutes = current.getHours() * 60 + current.getMinutes(); const starts = [Math.floor(currentMinutes / 30) * 30]; tasks.filter(task => isValidDate(task.start) && sameLocalDay(new Date(task.start), current)).forEach(task => { const start = new Date(task.start); starts.push(Math.floor((start.getHours() * 60 + start.getMinutes()) / 30) * 30); }); return Math.min(...starts, 8 * 60); }
 const DEFAULT_STATE = {
-  notes: [{ id: crypto.randomUUID(), title: 'Welcome note', blocks: [{ id: crypto.randomUUID(), title: 'Ideas', html: '<p>Start writing here.</p>', collapsed: false, width: 100, height: 180, fontFamily: 'Arial, sans-serif', customColors: [] }] }],
+  notes: [{ id: crypto.randomUUID(), title: 'Welcome note', blocks: [{ id: crypto.randomUUID(), title: 'Ideas', html: '<p>Start writing here.</p>', collapsed: false, width: 100, height: 180, fontFamily: 'Arial, sans-serif' }] }],
   tasks: [], stopwatch: { startedAt: null, elapsed: 0, laps: [] },
   countdown: { endsAt: null, remaining: 0, alarmActive: false, occurrence: null, dismissed: false },
-  settings: { textColor: '#d7e3f4', highlightColor: '#123b66', silentNotifications: false, theme: 'dark', timeOverride: defaultTimeOverride() },
+  settings: { silentNotifications: false, theme: 'dark', timeOverride: defaultTimeOverride() },
   calendar: { visibleStart: defaultCalendarStart(), visibleStartUserSet: false }
 };
 
@@ -378,10 +378,16 @@ function renderNotes() {
   const note = state.notes.find(item => item.id === activeNoteId) || state.notes[0]; activeNoteId = note.id; panel.replaceChildren();
   const heading = document.createElement('div'); heading.className = 'note-heading';
   const title = document.createElement('input'); title.className = 'note-title'; title.value = note.title; title.setAttribute('aria-label', 'Note title'); title.addEventListener('input', () => { note.title = title.value; renderNotesListOnly(); queueNotesSave(); });
-  const add = button('+ Add Text Box', 'primary add-box-button'); add.addEventListener('click', () => { note.blocks.push(newBlock()); saveNotes(); renderNotes(); }); heading.append(title, add); panel.appendChild(heading);
+  heading.append(title); panel.appendChild(heading);
   const blockList = document.createElement('div'); blockList.className = 'note-block-list';
   note.blocks.forEach((block, index) => blockList.appendChild(createBlock(note, block, index, blockList)));
-  panel.appendChild(blockList);
+  const add = button('+', 'primary add-box-button'); add.title = 'Add text box'; add.setAttribute('aria-label', 'Add text box');
+  add.addEventListener('click', () => {
+    note.blocks.push(newBlock()); saveNotes(); renderNotes();
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: reducedMotion ? 'auto' : 'smooth' });
+  });
+  panel.append(blockList, add);
 }
 function addNote() {
   const note = { id: crypto.randomUUID(), title: 'New note', blocks: [newBlock()] };
@@ -394,7 +400,7 @@ function deleteNote(note) {
   if (activeNoteId === note.id) activeNoteId = state.notes[0].id;
   saveNotes('Note deleted'); renderNotes();
 }
-function newBlock() { return { id: crypto.randomUUID(), title: 'Text box', html: '', collapsed: false, width: 100, height: 180, fontFamily: 'Arial, sans-serif', fontSize: 18, customColors: [] }; }
+function newBlock() { return { id: crypto.randomUUID(), title: 'Text box', html: '', collapsed: false, width: 100, height: 180, fontFamily: 'Arial, sans-serif', fontSize: 18 }; }
 function renderNotesListOnly() {
   const items = $('#note-list').querySelectorAll('.note-list-item');
   state.notes.forEach((note, index) => {
@@ -420,11 +426,11 @@ function createBlock(note, block, index, blockList) {
   decreaseFontSize.addEventListener('click', () => changeFontSize(block, fontSize, -1));
   increaseFontSize.addEventListener('click', () => changeFontSize(block, fontSize, 1));
   fontSize.addEventListener('change', () => setFontSize(block, fontSize));
-  const color = colorPicker(block, 'Text color', 'foreColor');
-  const highlight = colorPicker(block, 'Highlight color', 'hiliteColor', state.settings.highlightColor);
+  const color = colorControl(block, 'foreColor');
+  const highlight = colorControl(block, 'hiliteColor');
   const collapse = button(block.collapsed ? 'Expand' : 'Collapse', 'icon'); collapse.addEventListener('click', () => { block.collapsed = !block.collapsed; saveNotes(); renderNotes(); });
   const remove = button('Delete', 'danger'); remove.addEventListener('click', () => { note.blocks = note.blocks.filter(item => item.id !== block.id); saveNotes(); renderNotes(); });
-  toolbar.append(blockTitle, formatButton('B', 'Bold', 'bold'), formatButton('I', 'Italic', 'italic'), formatButton('U', 'Underline', 'underline'), formatButton('•', 'Bulleted list', 'insertUnorderedList'), formatButton('1.', 'Numbered list', 'insertOrderedList'), fontFamily, decreaseFontSize, fontSize, increaseFontSize, color, highlight, collapse, remove);
+  toolbar.append(blockTitle, formatButton('B', 'Bold', 'bold'), formatButton('I', 'Italic', 'italic'), formatButton('U', 'Underline', 'underline'), formatButton('•', 'Bulleted list', 'insertUnorderedList'), formatButton('1.', 'Numbered list', 'insertOrderedList'), fontFamily, decreaseFontSize, fontSize, increaseFontSize, ...color, ...highlight, collapse, remove);
   const editor = document.createElement('div'); editor.className = 'wysiwyg'; editor.contentEditable = 'true'; editor.innerHTML = block.html || ''; editor.dataset.placeholder = 'Start typing...'; editor.style.fontFamily = block.fontFamily || 'Arial, sans-serif'; editor.style.fontSize = `${block.fontSize || 18}px`; editor.style.minHeight = `${block.height || 180}px`;
   prepareEditorImages(editor, block);
   editor.addEventListener('keyup', () => syncToolbar(editor, fontFamily, fontSize)); editor.addEventListener('mouseup', () => syncToolbar(editor, fontFamily, fontSize));
@@ -435,6 +441,16 @@ function createBlock(note, block, index, blockList) {
     else deselectEditorImage();
   });
   editor.addEventListener('keydown', event => {
+    // Enter on an empty quote line ends the quote.
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      const node = window.getSelection()?.anchorNode;
+      const quote = (node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement)?.closest('blockquote');
+      if (quote && editor.contains(quote) && !quote.textContent.trim() && !quote.querySelector('img')) {
+        event.preventDefault();
+        document.execCommand('formatBlock', false, 'div');
+        return;
+      }
+    }
     if (selectedEditorImage && editor.contains(selectedEditorImage) && (event.key === 'Backspace' || event.key === 'Delete')) {
       event.preventDefault();
       selectedEditorImage.remove();
@@ -443,7 +459,7 @@ function createBlock(note, block, index, blockList) {
       saveNotes();
     }
   });
-  editor.addEventListener('input', () => { applyTypingShortcut(editor); convertFontSizes(editor); block.html = editorHtml(editor); block.fontFamily = window.getComputedStyle(editor).fontFamily || block.fontFamily; block.height = editor.scrollHeight; block.customColors = (block.customColors || []).filter(colorValue => block.html.toLowerCase().includes(colorValue.toLowerCase())); queueNotesSave(); });
+  editor.addEventListener('input', event => { applyTypingShortcut(editor, event); convertFontSizes(editor); convertDefaultColors(editor); syncFormatButtons(); block.html = editorHtml(editor); block.fontFamily = window.getComputedStyle(editor).fontFamily || block.fontFamily; block.height = editor.scrollHeight; queueNotesSave(); });
   editor.addEventListener('blur', () => { block.html = editorHtml(editor); saveNotes(); });
   if (block.collapsed) editor.hidden = true; article.append(toolbar, editor); wrapper.append(drag, article); enableBlockDragging(note, block, wrapper, drag, blockList); return wrapper;
 }
@@ -629,6 +645,8 @@ function sameRange(first, second) {
 // Returns the editor with its selection restored, or null when there is no text to format.
 // A block limits this to that block's own editor.
 function restoreEditorSelection(block = null) {
+  // Selection events arrive late, so a click right after typing would find an old position.
+  rememberEditorSelection();
   const { editor, range, pending } = editorSelection || {};
   if (!editor?.isConnected || !editor.contains(range.commonAncestorContainer)) return null;
   if (block && (editor.closest('.editor-wrapper').dataset.blockId !== block.id || !editor.textContent.trim())) return null;
@@ -647,8 +665,13 @@ function applyCommand(command, value = null, block = null) {
   const editor = restoreEditorSelection(block);
   if (!editor) return false;
   if (value !== null) editorSelection.pending[command] = value;
+  const selection = window.getSelection();
+  const caret = command.endsWith('List') && selection.isCollapsed && selection.anchorNode.nodeType === Node.TEXT_NODE ? getCaretCharacterOffsetWithin(editor) : null;
   document.execCommand(command, false, value);
+  // Chrome moves the caret to the start of the line when it makes the first line a list.
+  if (caret !== null && getCaretCharacterOffsetWithin(editor) !== caret) setCaretCharacterOffsetWithin(editor, caret);
   editor.dispatchEvent(new Event('input'));
+  syncFormatButtons();
   return true;
 }
 // The browser command only knows sizes 1-7, so size 7 marks text to convert to pixels.
@@ -670,9 +693,183 @@ function changeFontSize(block, input, delta) {
   input.value = Math.max(1, Math.min(200, (Number.parseInt(input.value, 10) || block.fontSize || 18) + delta));
   setFontSize(block, input);
 }
-function formatButton(label, title, command) { const item = button(label, 'format-button'); item.title = title; item.setAttribute('aria-label', title); item.addEventListener('mousedown', event => event.preventDefault()); item.addEventListener('click', () => applyCommand(command)); return item; }
-function colorPicker(block, title, command, fallback = null) { const input = document.createElement('input'); input.type = 'color'; input.title = title; input.setAttribute('aria-label', title); input.value = fallback || block.color || state.settings.textColor; input.addEventListener('change', () => { block.color = input.value; block.customColors = [...new Set([...(block.customColors || []), input.value])]; applyCommand(command, input.value, block); queueNotesSave(); }); return input; }
+function formatButton(label, title, command) { const item = button(label, 'format-button'); item.title = title; item.setAttribute('aria-label', title); item.dataset.format = command; item.setAttribute('aria-pressed', 'false'); item.addEventListener('mousedown', event => event.preventDefault()); item.addEventListener('click', () => applyCommand(command)); return item; }
+// Marks the formats in use at the caret. Only the text box holding the caret has marked buttons.
+function syncFormatButtons() {
+  // Toolbar fields take the selection, but still act on the text box.
+  if (document.activeElement?.closest('.editor-toolbar')) return;
+  const node = window.getSelection()?.anchorNode;
+  const current = (node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement)?.closest('.wysiwyg')?.closest('.editor-card');
+  document.querySelectorAll('.editor-card').forEach(card => {
+    card.querySelectorAll('[data-format]').forEach(item => item.setAttribute('aria-pressed', String(card === current && document.queryCommandState(item.dataset.format))));
+    if (card !== current) card.querySelectorAll('.color-button').forEach(item => showButtonColor(item, ''));
+  });
+}
+const COLOR_CONTROLS = {
+  foreColor: { title: 'Text color', clear: 'Default color' },
+  hiliteColor: { title: 'Highlight color', clear: 'No Color' }
+};
+// The browser cannot fully remove colors, so this one marks text whose color is to be removed.
+const DEFAULT_COLOR_MARKER = '#010203';
+function convertDefaultColors(editor) {
+  editor.querySelectorAll(`font[color="${DEFAULT_COLOR_MARKER}"]`).forEach(item => { item.removeAttribute('color'); item.style.color = 'var(--ink)'; });
+  editor.querySelectorAll('[style*="background-color: rgb(1, 2, 3)"]').forEach(item => {
+    item.style.backgroundColor = '';
+    moveOutOfHighlight(editor, item);
+  });
+}
+// Splits highlighted elements around an item, keeping their other formatting on it.
+function moveOutOfHighlight(editor, item) {
+  const selection = window.getSelection();
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+  const highlighted = () => {
+    let outer = item.parentElement;
+    while (outer !== editor && !outer.style.backgroundColor) outer = outer.parentElement;
+    return outer === editor ? null : outer;
+  };
+  const isEmpty = node => !node.textContent && !node.querySelector('img');
+  let moved = false;
+  for (let outer = highlighted(); outer; outer = highlighted()) {
+    const range = document.createRange();
+    range.setStartAfter(item); range.setEndAfter(outer);
+    const after = range.extractContents();
+    range.setStartBefore(item); range.setEndAfter(outer);
+    const middle = range.extractContents();
+    middle.firstElementChild.style.backgroundColor = '';
+    outer.after(middle, ...(isEmpty(after) ? [] : [after]));
+    if (isEmpty(outer)) outer.remove();
+    moved = true;
+  }
+  if (moved && editor.contains(anchorNode) && editor.contains(focusNode)) selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+}
+// The same highlight colors as Word. styles.css keeps the text on each of them readable.
+const HIGHLIGHT_COLORS = [
+  ['Yellow', '#ffff00'], ['Bright Green', '#00ff00'], ['Turquoise', '#00ffff'], ['Pink', '#ff00ff'], ['Blue', '#0000ff'],
+  ['Red', '#ff0000'], ['Dark Blue', '#000080'], ['Teal', '#008080'], ['Green', '#008000'], ['Violet', '#800080'],
+  ['Dark Red', '#800000'], ['Dark Yellow', '#808000'], ['Gray 50%', '#808080'], ['Gray 25%', '#c0c0c0'], ['Black', '#000000']
+];
+function lastHighlight() {
+  const saved = state.settings.lastHighlight;
+  return HIGHLIGHT_COLORS.some(([, hex]) => hex === saved) ? saved : HIGHLIGHT_COLORS[0][1];
+}
+// Returns the button that applies the last used highlight, or removes it from text that has it.
+function highlightButton() {
+  const apply = button('', 'format-button highlight-apply');
+  apply.title = 'Highlight'; apply.setAttribute('aria-label', 'Highlight');
+  apply.innerHTML = '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><text x="0" y="12" font-size="11" font-family="Arial, sans-serif" fill="currentColor">ab</text><path d="M10.5 12.5 17 4l2.2 1.7-6.5 8.4-2.9 1.2z" fill="currentColor"/><rect class="highlight-bar" y="16" width="20" height="4"/></svg>';
+  apply.querySelector('.highlight-bar').style.fill = lastHighlight();
+  apply.addEventListener('mousedown', event => event.preventDefault());
+  apply.addEventListener('click', () => {
+    const card = apply.closest('.editor-card');
+    const editor = card.querySelector('.wysiwyg');
+    if (!window.getSelection().isCollapsed) syncColorButtons(editor);
+    const active = card.querySelector('.color-button.is-highlight').dataset.color === normalizeColor(lastHighlight());
+    applyColor(editor, 'hiliteColor', active ? null : lastHighlight());
+  });
+  return apply;
+}
+function rememberHighlight(hex) {
+  state.settings.lastHighlight = hex;
+  saveSlice('settings');
+  document.querySelectorAll('.highlight-bar').forEach(bar => { bar.style.fill = hex; });
+}
+// Returns a toolbar button showing the color at the caret, and the palette it opens.
+function colorControl(block, command) {
+  const { title } = COLOR_CONTROLS[command];
+  const isText = command === 'foreColor';
+  const opener = button(isText ? 'A' : '▾', `format-button color-button ${isText ? 'is-text' : 'is-highlight'}`);
+  opener.title = title; opener.setAttribute('aria-label', title); opener.dataset.command = command;
+  opener.addEventListener('mousedown', event => event.preventDefault());
+  const palette = document.createElement('div'); palette.className = `color-palette${isText ? '' : ' is-highlight-palette'}`; palette.popover = 'auto';
+  palette.setAttribute('role', 'group'); palette.setAttribute('aria-label', title);
+  opener.popoverTargetElement = palette;
+  palette.addEventListener('beforetoggle', event => {
+    if (event.newState !== 'open') return;
+    fillColorPalette(palette, block, command, opener);
+    const rect = (isText ? opener : opener.parentElement).getBoundingClientRect();
+    palette.style.left = `${window.scrollX + Math.max(8, Math.min(rect.left, document.documentElement.clientWidth - 228))}px`;
+    palette.style.top = `${window.scrollY + rect.bottom + 6}px`;
+  });
+  if (isText) return [opener, palette];
+  const split = document.createElement('span'); split.className = 'highlight-split';
+  split.append(highlightButton(), opener);
+  return [split, palette];
+}
+function fillColorPalette(palette, block, command, opener) {
+  const editor = opener.closest('.editor-card').querySelector('.wysiwyg');
+  const current = opener.dataset.color || '';
+  const choose = value => { palette.hidePopover(); applyColor(editor, command, value); };
+  const clear = button(COLOR_CONTROLS[command].clear, 'color-clear'); clear.setAttribute('aria-pressed', String(!current));
+  clear.addEventListener('click', () => choose(null));
+  const swatches = colors => {
+    const row = document.createElement('div'); row.className = 'color-swatches';
+    colors.forEach(([name, hex]) => {
+      const swatch = button('', 'swatch-btn'); swatch.title = name; swatch.setAttribute('aria-label', name);
+      swatch.style.backgroundColor = hex; swatch.style.setProperty('--swatch-color', hex);
+      const active = swatch.style.backgroundColor === current;
+      swatch.classList.toggle('is-active', active); swatch.setAttribute('aria-pressed', String(active));
+      swatch.addEventListener('click', () => { if (command === 'hiliteColor') rememberHighlight(hex); choose(hex); });
+      row.appendChild(swatch);
+    });
+    return row;
+  };
+  // Keeps the text selection visible while a color is chosen.
+  const keepSelection = () => palette.querySelectorAll('button').forEach(item => item.addEventListener('mousedown', event => event.preventDefault()));
+  if (command === 'hiliteColor') {
+    palette.replaceChildren(swatches(HIGHLIGHT_COLORS), clear);
+    keepSelection();
+    return;
+  }
+  const recent = Array.isArray(state.settings.recentColors) ? state.settings.recentColors.filter(hex => /^#[0-9a-f]{6}$/i.test(hex)) : [];
+  const custom = document.createElement('label'); custom.className = 'color-custom'; custom.textContent = 'Custom color';
+  const input = document.createElement('input'); input.type = 'color'; input.value = recent[0] || STANDARD_COLORS[7][1];
+  input.addEventListener('change', () => {
+    state.settings.recentColors = [input.value, ...recent.filter(hex => hex !== input.value)].slice(0, 5);
+    saveSlice('settings');
+    choose(input.value);
+  });
+  custom.appendChild(input);
+  palette.replaceChildren(clear, swatches(STANDARD_COLORS), ...(recent.length ? [swatches(recent.map(hex => [hex, hex]))] : []), custom);
+  keepSelection();
+}
+// A null value removes the color. Without a caret in this text box, the color applies at its end.
+function applyColor(editor, command, value) {
+  if (editor.hidden) return;
+  if (editorSelection?.editor !== editor || !editor.contains(editorSelection.range.commonAncestorContainer)) {
+    editor.focus();
+    const selection = window.getSelection(); selection.selectAllChildren(editor); selection.collapseToEnd();
+    rememberEditorSelection();
+  }
+  applyCommand(command, value ?? DEFAULT_COLOR_MARKER);
+  const opener = editor.closest('.editor-card').querySelector(`.color-button[data-command="${command}"]`);
+  showButtonColor(opener, value || '');
+}
+// Equal colors read back from a style always have the same text.
+function normalizeColor(color) {
+  const probe = document.createElement('span'); probe.style.color = color;
+  return probe.style.color;
+}
+function showButtonColor(opener, color) {
+  opener.style.setProperty('--current-color', color || 'initial');
+  opener.dataset.color = normalizeColor(color);
+  opener.setAttribute('aria-pressed', String(Boolean(color)));
+}
+function syncColorButtons(editor) {
+  const node = window.getSelection()?.anchorNode;
+  if (!node || !editor.contains(node)) return;
+  const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+  const textColor = window.getComputedStyle(element).color;
+  let highlight = '';
+  for (let item = element; item !== editor && !highlight; item = item.parentElement) {
+    const background = window.getComputedStyle(item).backgroundColor;
+    if (background !== 'rgba(0, 0, 0, 0)') highlight = background;
+  }
+  const card = editor.closest('.editor-card');
+  showButtonColor(card.querySelector('.color-button.is-text'), textColor === normalizeColor(window.getComputedStyle(element).getPropertyValue('--ink').trim()) ? '' : textColor);
+  showButtonColor(card.querySelector('.color-button.is-highlight'), highlight);
+}
 function syncToolbar(editor, select, sizeInput) {
+  syncColorButtons(editor);
   const family = document.queryCommandValue('fontName');
   const option = [...select.options].find(item => item.value.toLowerCase().replaceAll('"', '') === family.toLowerCase().replaceAll('"', ''));
   if (option) select.value = option.value;
@@ -684,11 +881,88 @@ function syncToolbar(editor, select, sizeInput) {
     if (Number.isFinite(size)) sizeInput.value = Math.round(size);
   }
 }
-function applyTypingShortcut(editor) {
-  const selection = window.getSelection(); if (!selection.rangeCount || !editor.contains(selection.anchorNode)) return;
-  const text = selection.anchorNode.textContent || ''; const before = text.slice(0, selection.anchorOffset); const match = before.match(/(?:^|\n)(# |[*-] |1[.)] )$/); if (!match) return;
-  const range = selection.getRangeAt(0); range.setStart(selection.anchorNode, selection.anchorOffset - match[1].length); range.deleteContents(); selection.removeAllRanges(); selection.addRange(range);
-  if (match[1] === '# ') document.execCommand('formatBlock', false, 'h1'); else document.execCommand(match[1][0] === '1' ? 'insertOrderedList' : 'insertUnorderedList');
+const BLOCK_SELECTOR = 'p, div, li, blockquote, h1, h2, h3, h4, h5, h6, td, th, pre';
+const BLOCK_SHORTCUTS = {
+  '#': ['formatBlock', 'h1'], '##': ['formatBlock', 'h2'], '###': ['formatBlock', 'h3'], '>': ['formatBlock', 'blockquote'],
+  '*': ['insertUnorderedList'], '-': ['insertUnorderedList'], '1.': ['insertOrderedList'], '1)': ['insertOrderedList']
+};
+const INLINE_SHORTCUTS = [
+  [/(?<!\*)\*\*(?![\s*])([^*]*[^\s*])\*\*$/, 2, 'bold'],
+  [/(?<!\*)\*(?![\s*])([^*]*[^\s*])\*$/, 1, 'italic'],
+  [/(?<![\w_])_(?![\s_])([^_]*[^\s_])_$/, 1, 'italic'],
+  [/(?<!~)~~(?![\s~])([^~]*[^\s~])~~$/, 2, 'strikeThrough']
+];
+// The Markdown shortcut that ends at the caret, or null.
+function matchTypingShortcut(text) {
+  const line = text.replaceAll('\u00a0', ' ');
+  const block = line.match(/^(#{1,3}|[*>-]|1[.)]) $/);
+  if (block) return { block: BLOCK_SHORTCUTS[block[1]] };
+  for (const [pattern, marker, command] of INLINE_SHORTCUTS) {
+    const match = line.match(pattern);
+    if (match) return { command, marker, start: match.index };
+  }
+  return null;
+}
+// The text nodes between the start of the line and the caret, which may cross formatted text.
+function lineBeforeCaret(editor) {
+  const selection = window.getSelection();
+  const caret = selection.anchorNode;
+  if (!selection.isCollapsed || caret?.nodeType !== Node.TEXT_NODE || !editor.contains(caret)) return null;
+  const blockOf = node => node.parentElement.closest(BLOCK_SELECTOR);
+  const parts = [{ node: caret, text: caret.data.slice(0, selection.anchorOffset) }];
+  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  walker.currentNode = caret;
+  while (walker.previousNode()) {
+    const node = walker.currentNode;
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (blockOf(node) !== blockOf(caret)) break;
+      parts.unshift({ node, text: node.data });
+    } else if (node.matches(`br, ${BLOCK_SELECTOR}`) || node.closest('.resizable-image')) break;
+  }
+  return parts;
+}
+function selectLineText(parts, start, end) {
+  const locate = (offset, isStart) => {
+    for (const part of parts) {
+      if (offset < part.text.length || (!isStart && offset === part.text.length)) return [part.node, offset];
+      offset -= part.text.length;
+    }
+    const last = parts.at(-1);
+    return [last.node, last.text.length];
+  };
+  window.getSelection().setBaseAndExtent(...locate(start, true), ...locate(end, false));
+}
+// Only typed characters count, so undoing a shortcut brings back the typed text and keeps it.
+function applyTypingShortcut(editor, event) {
+  if (event.inputType !== 'insertText' || event.data?.length !== 1) return;
+  const parts = lineBeforeCaret(editor); if (!parts) return;
+  const text = parts.map(part => part.text).join('');
+  const shortcut = matchTypingShortcut(text); if (!shortcut) return;
+  if (shortcut.block) {
+    const [command, value] = shortcut.block;
+    // In a list, the list commands would remove the list.
+    if (command !== 'formatBlock' && parts[0].node.parentElement.closest('li')) return;
+    selectLineText(parts, 0, text.length);
+    document.execCommand('delete');
+    document.execCommand(command, false, value);
+    return;
+  }
+  const { command, marker, start } = shortcut;
+  const wasActive = document.queryCommandState(command);
+  const length = text.length - start - marker * 2;
+  selectLineText(parts, text.length - marker, text.length);
+  document.execCommand('delete');
+  // The caret now follows the text. A range there stays in place while the opening marker goes.
+  const end = window.getSelection().getRangeAt(0).cloneRange();
+  selectLineText(lineBeforeCaret(editor) || parts, start, start + marker);
+  document.execCommand('delete');
+  window.getSelection().collapse(end.endContainer, end.endOffset);
+  const remaining = lineBeforeCaret(editor); if (!remaining) return;
+  selectLineText(remaining, start, start + length);
+  if (!wasActive) document.execCommand(command);
+  window.getSelection().collapseToEnd();
+  // Text typed next continues without the new format.
+  if (document.queryCommandState(command) !== wasActive) document.execCommand(command);
 }
 
 function dayBounds() { const start = currentDate(); start.setHours(0, 0, 0, 0); const end = new Date(start); end.setDate(end.getDate() + 1); return { start, end }; }
@@ -865,10 +1139,13 @@ function renderTasks() {
     calendarDay = todayKey;
     saveCalendar('Calendar start updated');
   }
+  // The button is kept, so it still works and stays focused when the calendar is drawn again.
+  const newTask = $('#new-task'); const newTaskFocused = document.activeElement === newTask;
   const calendar = $('#day-calendar'); const existingBody = calendar.querySelector('.calendar-day-body'); if (existingBody?.clientHeight) calendarScrollTop = existingBody.scrollTop; calendar.replaceChildren(); renderTaskColorChart(); const day = dayBounds(); const configuredStart = state.calendar.visibleStartUserSet ? state.calendar.visibleStart : defaultCalendarStart(state.tasks); const startMinutes = Math.max(0, Math.min(1439, configuredStart)); const endMinutes = 1440; const range = endMinutes - startMinutes;
   const header = document.createElement('div'); header.className = 'calendar-day-header';
   const dayLabel = document.createElement('strong'); dayLabel.textContent = day.start.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
-  header.append(dayLabel, createVisibleTimeEditor(startMinutes)); calendar.appendChild(header);
+  header.append(dayLabel, newTask, createVisibleTimeEditor(startMinutes)); calendar.appendChild(header);
+  if (newTaskFocused) newTask.focus({ preventScroll: true });
   const body = document.createElement('div'); body.className = 'calendar-day-body';
   const timeline = document.createElement('div'); timeline.className = 'calendar-timeline'; timeline.style.height = `${range * CALENDAR_PIXELS_PER_MINUTE}px`;
   const axis = document.createElement('div'); axis.className = 'calendar-axis';
@@ -1957,9 +2234,8 @@ function wireEvents() {
   wireImportExport();
 }
 function wireImportExport() {
-  $('#export-all').addEventListener('click', () => downloadJson('offline-workspace-backup.json', state)); $('#export-notes').addEventListener('click', () => downloadJson('notes.json', { notes: state.notes })); $('#export-tasks').addEventListener('click', () => downloadJson('schedules.json', { tasks: state.tasks })); $('#export-settings').addEventListener('click', () => downloadJson('settings.json', { settings: state.settings })); $('#export-timers').addEventListener('click', () => downloadJson('timers.json', { stopwatch: state.stopwatch, countdown: state.countdown }));
-  const imports = { all: [STORAGE_KEYS, 'Backup'], notes: [['notes'], 'Notes'], tasks: [['tasks'], 'Schedules'], settings: [['settings'], 'Settings'], timers: [['stopwatch', 'countdown'], 'Timers'] };
-  Object.entries(imports).forEach(([name, [keys, label]]) => $(`#import-${name}`).addEventListener('change', event => importData(event, keys, label)));
+  $('#export-all').addEventListener('click', () => downloadJson('offline-workspace-backup.json', state));
+  $('#import-all').addEventListener('change', importData);
 }
 function downloadJson(name, data) { const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })); link.download = name; link.click(); URL.revokeObjectURL(link.href); }
 async function readJson(event) { const file = event.target.files[0]; event.target.value = ''; if (!file) return null; try { return JSON.parse(await file.text()); } catch { setStatus('Import failed: choose a valid JSON file.'); return null; } }
@@ -1978,11 +2254,11 @@ function importError(data) {
   if (['settings', 'calendar'].some(key => key in data && !isObject(data[key]))) return 'the settings data is not valid.';
   return null;
 }
-async function importData(event, keys, label) {
+async function importData(event) {
   const imported = await readJson(event);
   if (!imported) return;
-  const data = Object.fromEntries(keys.filter(key => imported[key] !== undefined).map(key => [key, imported[key]]));
-  if (!Object.keys(data).length) return setStatus(`Import failed: no ${label.toLowerCase()} data found.`);
+  const data = Object.fromEntries(STORAGE_KEYS.filter(key => imported[key] !== undefined).map(key => [key, imported[key]]));
+  if (!Object.keys(data).length) return setStatus('Import failed: no backup data found.');
   const error = importError(data);
   if (error) return setStatus(`Import failed: ${error}`);
   // The manual clock is a hidden development control, so a file must not turn it on.
@@ -1991,7 +2267,7 @@ async function importData(event, keys, label) {
   if (data.notes) activeNoteId = state.notes[0].id;
   applyTheme(state.settings.theme);
   applyBackgroundImage(state.settings.backgroundImageUrl);
-  await saveSlices(Object.keys(data), `${label} imported`);
+  await saveSlices(Object.keys(data), 'Backup imported');
   renderAll();
 }
 
@@ -2248,7 +2524,7 @@ if (typeof document !== 'undefined') {
   wireEvents();
   loadState();
   chrome.storage.onChanged.addListener(handleStorageChanges);
-  document.addEventListener('selectionchange', rememberEditorSelection);
+  document.addEventListener('selectionchange', () => { rememberEditorSelection(); syncFormatButtons(); });
   // Storage events keep state current, so focus only refreshes time-based displays.
   // Reloading here would reset the open note and discard unsaved task edits.
   window.addEventListener('focus', () => {
@@ -2261,5 +2537,5 @@ if (typeof document !== 'undefined') {
   window.addEventListener('pagehide', flushNotesSave);
 } else if (typeof module !== 'undefined' && module.exports) {
   // Node test entry point: expose the pure scheduling helpers without starting the UI.
-  module.exports = { importError, stableJson, mergeById, delayedAnchors, taskElapsedWindow, taskCreationStatus, taskActivityForDay, mergeTaskDurations, randomUnusedColor, previousTaskColor, newTaskColorForTitle, taskBreaks, taskBreakEntries, taskDisplayEnd, taskEditorEnd, applyStartedTaskEnd, reopenCompletedTask, overlaps, openTaskEnd, nextFreeStart, nearestStartPeriod, splitElapsedBreaks, removeLoggedBreaks, breakAmPmDefaults, parseTimeOnDate, normalizeClockInput, shortestEndPeriod, formatDuration, formatElapsedDuration, calendarAxisLabel };
+  module.exports = { matchTypingShortcut, importError, stableJson, mergeById, delayedAnchors, taskElapsedWindow, taskCreationStatus, taskActivityForDay, mergeTaskDurations, randomUnusedColor, previousTaskColor, newTaskColorForTitle, taskBreaks, taskBreakEntries, taskDisplayEnd, taskEditorEnd, applyStartedTaskEnd, reopenCompletedTask, overlaps, openTaskEnd, nextFreeStart, nearestStartPeriod, splitElapsedBreaks, removeLoggedBreaks, breakAmPmDefaults, parseTimeOnDate, normalizeClockInput, shortestEndPeriod, formatDuration, formatElapsedDuration, calendarAxisLabel };
 }

@@ -43,7 +43,7 @@ Run `npm run package` and upload `dist/offline-workspace-<version>.zip`. Every l
 > • Your data stays in your browser
 > • Export and import backups as JSON
 >
-> Good to know: the calendar covers the current day only and clears at midnight. Notes, timers, and settings are kept. Export your schedule first if you want a record.
+> Good to know: the calendar covers the current day only and clears at midnight. Notes, timers, and settings are kept. Export a backup first if you want a record.
 
 **Images:** `screenshot-1.png` to `screenshot-5.png` (1280x800) and `promo-440x280.png` (optional small promotional image). The icon comes from the package.
 
