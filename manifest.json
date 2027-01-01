@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "Offline Workspace",
-  "version": "1.0.0",
+  "name": "Daily Planner: Offline workspace Productivity Tool",
+  "version": "1.0.1",
   "description": "Plan your day, track real work and break time, and keep notes and timers in one local workspace. No account needed.",
   "minimum_chrome_version": "116",
   "permissions": ["storage", "unlimitedStorage", "alarms", "notifications"],

@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Offline Workspace promo</title>
+<link rel="stylesheet" href="/styles.css">
+<style>
+html,body{margin:0;width:1920px;height:1080px;min-height:0;overflow:hidden;background:#0a1822}
+#stage,.fill{position:absolute;inset:0;overflow:hidden}
+.world{position:absolute;inset:0;overflow:hidden;background:var(--bg);color:var(--ink)}
+.world .sky{position:absolute;inset:0;background:var(--sky)}
+.world .stars{position:absolute;inset:0;width:100%;height:100%;fill:#fff}
+.world .orb{position:absolute;left:0;top:0;width:240px;height:240px;margin:-120px;border-radius:50%;background:var(--orb);box-shadow:0 0 0 46px color-mix(in srgb,var(--orb-glow) 45%,transparent),0 0 240px 90px var(--orb-glow)}
+.world .hills{position:absolute;left:0;bottom:-1px;width:100%;height:330px}
+.hills path:nth-child(1){fill:var(--ridge-far)}.hills path:nth-child(2){fill:var(--ridge-mid)}.hills path:nth-child(3){fill:var(--ridge-near)}
+.cap{position:absolute;color:var(--ink);font:800 128px/1.02 var(--font-display);letter-spacing:-.04em;white-space:nowrap}
+.cap .ln{display:block;overflow:hidden;padding:.08em .1em .16em;margin:-.08em -.1em -.16em}
+.cap .ln>span{display:block}
+.sub{font-size:52px;font-weight:600;letter-spacing:-.02em}
+.win{position:absolute;left:790px;top:110px;width:1050px;height:860px;border-radius:34px;overflow:hidden;background:var(--bg);box-shadow:0 50px 110px -30px rgba(6,24,36,.55),0 0 0 2px var(--line)}
+.pane{position:absolute;inset:0;overflow:hidden;background:var(--bg)}
+iframe{position:absolute;left:0;top:0;border:0;transform-origin:0 0}
+.blk{position:absolute;left:1010px;width:740px;border-radius:26px;overflow:hidden;color:#0b1a24;box-shadow:0 24px 50px -24px rgba(6,24,36,.5)}
+.blk b{position:absolute;left:40px;top:30px;font:800 54px/1 var(--font-display);letter-spacing:-.03em}
+.blk i{position:absolute;left:40px;top:92px;font:600 32px/1 'Segoe UI',sans-serif;font-variant-numeric:tabular-nums}
+.blk svg{position:absolute;right:36px;top:44px;width:62px;height:62px}
+#toast2{position:absolute;right:52px;bottom:70px;width:700px;padding:34px;border-radius:26px;background:#1d2b35;color:#fff;box-shadow:0 40px 90px -20px rgba(0,0,0,.65);font-family:'Segoe UI',sans-serif}
+#toast2 .r{display:flex;gap:26px;align-items:center}#toast2 img{width:92px}
+#toast2 b{display:block;font-size:42px;line-height:1.2}#toast2 small{font-size:27px;color:#b6c6d0}
+#toast2 .bs{display:flex;gap:18px;margin-top:28px}#toast2 .bs span{flex:1;padding:18px;border-radius:14px;background:#344653;text-align:center;font-size:33px;font-weight:600}
+#cursor{position:absolute;left:0;top:0;width:66px;height:66px;filter:drop-shadow(0 6px 8px rgba(0,0,0,.4))}
+.caret{position:absolute;width:3px;background:var(--accent)}
+#end{text-align:center;color:var(--ink)}
+#end>*{position:absolute;left:0;right:0;margin:auto}
+#end img{top:150px;width:210px}
+#end h1{top:382px;font:800 164px/1 var(--font-display);letter-spacing:-.045em}
+#end p{top:566px;font:600 60px/1.2 var(--font-display);letter-spacing:-.02em}
+#end .cta{top:716px;width:520px;padding:34px 0;border-radius:99px;background:#10293a;color:#fff;font:800 56px/1 var(--font-display);letter-spacing:-.02em}
+</style></head><body><div id="stage"></div>
+<script>
+const $s = document.getElementById('stage');
+const el = (html, parent = $s) => { const t = document.createElement('template'); t.innerHTML = html.trim(); const n = t.content.firstChild; parent.appendChild(n); return n; };
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const P = (t, a, b) => clamp((t - a) / (b - a));
+const out = x => 1 - Math.pow(1 - x, 4), io = x => x < .5 ? 8 * x ** 4 : 1 - Math.pow(-2 * x + 2, 4) / 2, inn = x => x * x * x;
+const back = x => 1 + 2.3 * Math.pow(x - 1, 3) + 1.3 * Math.pow(x - 1, 2);
+const mix = (a, b, p) => a + (b - a) * p;
+const show = (n, on) => { n.style.display = on ? '' : 'none'; };
+const at = (h, m = 0) => new Date(2027, 0, 12, h, m).getTime();
+
+// ---------- world ----------
+let rnd = 7; const rand = () => (rnd = rnd * 16807 % 2147483647) / 2147483647;
+const stars = Array.from({ length: 90 }, () => `<circle cx="${rand() * 1920}" cy="${rand() * 760}" r="${1 + rand() * 2.2}" opacity="${.3 + rand() * .7}"/>`).join('');
+function world(theme, parent) {
+  return el(`<div class="world" data-theme="${theme}"><div class="sky"></div>${theme === 'dark' ? `<svg class="stars">${stars}</svg>` : ''}<div class="orb"></div>
+  <svg class="hills" viewBox="0 0 1440 96" preserveAspectRatio="none"><path d="M0 50C120 18 230 8 350 30s210 34 330 8S900 0 1030 22s250 34 410-6v80H0z"/><path d="M0 62c150-22 270-26 420-4s260 22 400-4 270-26 390-6 170 16 230 8v40H0z"/><path d="M0 86c190-20 340-22 520-8s330 12 500-4 300-10 420 4v18H0z"/></svg></div>`, parent);
+}
+const orb = (w, x, y, s = 1) => { w.querySelector('.orb').style.transform = `translate(${x}px,${y}px) scale(${s})`; };
+function caption(parent, lines, x, y, size) {
+  const n = el(`<div class="cap" style="left:${x}px;top:${y}px;${size ? `font-size:${size}px` : ''}">${lines.map(l => `<span class="ln"><span>${l}</span></span>`).join('')}</div>`, parent);
+  n.play = (t, a, b = 1e9) => { show(n, t >= a && t < b); [...n.children].forEach((l, i) => {
+    const p = out(P(t, a + i * .09, a + .5 + i * .09)), q = inn(P(t, b - .25, b));
+    l.firstChild.style.transform = `translateY(${(1 - p) * 115 - q * 115}%)`; }); };
+  return n;
+}
+const day = world('light'), night = world('dark');
+const DAY = el('<div class="fill" data-theme="light"></div>');
+const NIGHT = el('<div class="fill" data-theme="dark"></div>');
+
+// ---------- hook ----------
+const hook = el('<div class="fill"></div>', DAY);
+const capPlan = caption(hook, ['The plan.'], 110, 420, 196), capDay = caption(hook, ['The day.'], 110, 420, 196);
+const BLK = [['Quick call', '9:00 – 9:15 AM', '#ffb52e'], ['Deep work', '9:15 – 11:00 AM', '#4db2ff'], ['Lunch', '12:00 – 1:00 PM', '#5ccb7c'], ['Gym', '5:00 – 6:00 PM', '#ff7d73']];
+const tick = '<svg viewBox="0 0 24 24" fill="none" stroke="#0b1a24" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12.5 5.5 5.5L20 6.5"/></svg>';
+const blocks = (parent, done) => BLK.map(([a, b, c], i) => el(`<div class="blk" style="top:${190 + i * 178}px;height:158px;background:${c}"><b>${a}</b><i>${b}</i>${done ? tick : ''}</div>`, parent));
+const hb = blocks(hook);
+const FLY = [null, [-260, -900, -38], [330, -620, 44], [-420, -380, -70]];
+
+// ---------- tagline ----------
+const tag = el('<div class="fill"></div>', DAY);
+const t1 = caption(tag, ['Plans change.'], 0, 300, 190), t2 = caption(tag, ['Your planner should too.'], 0, 520, 132);
+[t1, t2].forEach(n => { n.style.width = '1920px'; n.style.textAlign = 'center'; });
+
+// ---------- app ----------
+const app = el('<div class="fill"></div>', DAY);
+const caps = [[['Running', 'long?'], 6, 9.1], [['Hit', 'Extend.'], 9.1, 10.8], [['The rest', 'moves', 'over.'], 10.8, 14.4], [['See where', 'the day', 'really went.'], 14.4, 18.6], [['Notes,', 'right', 'beside it.'], 18.6, 24]]
+  .map(([l, a, b]) => { const n = caption(app, l, 100, l.length === 3 ? 345 : 410, 118); return t => n.play(t, a, b); });
+const capTimer = [app, NIGHT].map(p => caption(p, ['Timers,', 'day and', 'night.'], 100, 345, 118));
+const win = el('<div class="win"></div>', app), winN = el('<div class="win"></div>', NIGHT);
+const frame = (parent, q, w, h) => { const p = el('<div class="pane"></div>', parent); const f = el(`<iframe src="/app.html?${q}" width="${w}" height="${h}"></iframe>`, p); f.pane = p; f.cam = (x, y, s) => { f.style.transform = `scale(${s}) translate(${-x}px,${-y}px)`; }; return f; };
+const fCal = frame(win, 'theme=light', 960, 800), fNotes = frame(win, 'theme=light', 1100, 800), fTool = frame(win, 'theme=light', 1000, 820), fToolN = frame(winN, 'theme=dark', 1000, 820);
+const caret = el('<div class="caret"></div>', fNotes.pane);
+const toast = el(`<div id="toast2"><div class="r"><img src="/icon-128.png"><div><b>Design review</b><small>Offline Workspace</small></div></div><div class="bs"><span>Extend</span><span>Finish</span></div></div>`, app);
+const cursor = el('<svg id="cursor" viewBox="0 0 24 24"><path d="M4 2v18l4.8-4.4 3 7 3.2-1.4-3-6.8H19z" fill="#fff" stroke="#0b1a24" stroke-width="1.5" stroke-linejoin="round"/></svg>', app);
+
+// ---------- privacy, midnight, end ----------
+const no = ['No account.', 'No ads.', 'No cloud.'].map((l, i) => caption(NIGHT, [l], 130, 150 + i * 200, 190));
+const stay = caption(NIGHT, ['Your data stays in your browser.'], 136, 800, 60);
+const mid = el('<div class="fill"></div>', NIGHT);
+const m1 = caption(mid, ['Midnight?', 'Clean slate.'], 110, 340, 140), m2 = caption(mid, ['Tasks clear. Notes stay.'], 116, 680, 58);
+const mb = blocks(mid, true);
+const end = el('<div id="end" class="fill" data-theme="light"><img src="/icon-128.png" style="display:none"><div class="ic"></div><h1>Offline Workspace</h1><p>The daily planner that keeps up.</p><div class="cta">Add to Chrome</div></div>');
+end.querySelector('.ic').outerHTML = '<svg class="ic" style="top:140px;width:210px;height:210px" viewBox="0 0 512 512"><rect width="512" height="512" rx="132" fill="#0b1a24"/><rect x="112" y="112" width="288" height="288" rx="56" fill="#7dd3fc"/><path d="M112 190h288" stroke="#0b1a24" stroke-width="28"/><path d="M184 88v72M328 88v72" stroke="#7dd3fc" stroke-width="30" stroke-linecap="round"/><path d="m174 292 48 48 116-116" fill="none" stroke="#0b1a24" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+// ---------- driving the real app ----------
+const CSS = `*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important;scrollbar-width:none!important}::-webkit-scrollbar{display:none}body{font-family:'Segoe UI',sans-serif!important}.scene-orb{translate:22cqw}`;
+const iso = (h, m) => new Date(at(h, m)).toISOString();
+const T = (id, title, color, s, e, extra) => ({ id, title, color, start: iso(...s), end: iso(...e), status: 'scheduled', breaks: [], actualBreaks: [], ...extra });
+const DONE = [T('a', 'Morning planning', '#FF9800', [9, 0], [9, 30]), T('b', 'Write proposal', '#2196F3', [10, 0], [11, 45], { actualBreaks: [{ start: iso(10, 45), end: iso(11, 0) }] }), T('c', 'Team meeting', '#A855F7', [13, 0], [13, 45])];
+const PLAN = [...DONE, T('d', 'Design review', '#4CAF50', [14, 0], [15, 0]), T('e', 'Reply to email', '#00BCD4', [15, 15], [15, 45]), T('f', 'Plan tomorrow', '#F44336', [16, 0], [16, 30])];
+const ACTUAL = [...DONE, T('d', 'Design review', '#4CAF50', [14, 0], [15, 45]), T('e', 'Reply to email', '#00BCD4', [15, 45], [16, 15]), T('f', 'Plan tomorrow', '#F44336', [16, 15], [16, 45])];
+function drawCal(now, adapt) {
+  const w = fCal.contentWindow; w.__now = now;
+  const tasks = JSON.parse(JSON.stringify(adapt ? PLAN : ACTUAL));
+  for (const k of tasks) {
+    const s = +new Date(k.start), e = +new Date(k.end);
+    if (now >= s) k.status = adapt && k.id === 'd' ? (now > e ? 'extended' : 'active') : adapt && 'ef'.includes(k.id) ? 'scheduled' : now >= e ? 'completed' : 'active';
+    k.actualBreaks = k.actualBreaks.filter(b => +new Date(b.start) < now).map(b => ({ start: b.start, end: new Date(Math.min(now, +new Date(b.end))).toISOString() }));
+  }
+  w.__tasks = tasks; w.eval('state.tasks = __tasks; __resolve(state.tasks, __now); renderTasks();');
+  w.document.querySelector('.calendar-day-body').scrollTop = 704;
+}
+window.setup = async () => {
+  for (const f of [fCal, fNotes, fTool, fToolN]) {
+    while (!(f.contentDocument?.readyState === 'complete' && f.contentWindow.eval('typeof state !== "undefined" && !!state'))) await new Promise(r => setTimeout(r, 50));
+    const s = f.contentDocument.createElement('style'); s.textContent = CSS; f.contentDocument.head.appendChild(s);
+  }
+  // The app's own rule, without rounding to whole minutes, so fast-forward looks smooth.
+  fCal.contentWindow.eval('window.__resolve = eval("(" + resolveOverlaps.toString().replace("Math.floor(current / 60000) * 60000", "current") + ")")');
+  fNotes.contentDocument.querySelector('[data-view="notes-view"]').click();
+  for (const f of [fTool, fToolN]) f.contentDocument.querySelector('[data-view="time-view"]').click();
+  await document.fonts.load('800 100px "Bricolage Grotesque"'); await document.fonts.ready;
+};
+window.noteEditor = () => fNotes.contentDocument.querySelector('[contenteditable="true"]');
+window.snap = () => { const d = fNotes.contentDocument, r = d.getSelection().getRangeAt(0); let b = r.getClientRects()[0];
+  if (!b) { let n = r.startContainer; if (n.nodeType === 1 && n.childNodes[r.startOffset]?.nodeType === 1) n = n.childNodes[r.startOffset]; if (n.nodeName === 'BR' || n.nodeType === 3) n = n.parentElement; const q = n.getBoundingClientRect(), fs = parseFloat(d.defaultView.getComputedStyle(n).fontSize); b = { left: q.left, top: q.top + 2, height: fs * 1.3 }; }
+  return { html: noteEditor().innerHTML, x: b.left, y: b.top, h: b.height }; };
+window.notes = [];
+function drawTools(t) {
+  for (const f of [fTool, fToolN]) { const w = f.contentWindow; w.__now = at(21, 0) + (t - 24) * 1000;
+    w.eval(`state.stopwatch={startedAt:${at(21, 0)},elapsed:2538000,laps:[]};state.countdown={...state.countdown,endsAt:${at(21, 0) + 1122400},remaining:0,duration:1500000};updateStopwatch();updateCountdown();`); }
+}
+
+window.seek = t => {
+  // Sky: day, then night from the theme switch at 25.8, then sunrise at 34.2.
+  const spread = io(P(t, 25.5, 26.7)) * 2300, clip = `circle(${spread}px at 1560px 190px)`;
+  const dawn = P(t, 34.2, 35.5);
+  show(night, t > 25.5 && dawn < 1); night.style.clipPath = t < 27 ? clip : 'none'; night.style.opacity = 1 - io(dawn);
+  show(DAY, t < 27); show(NIGHT, t > 25.5 && t < 34.2); NIGHT.style.clipPath = t < 27 ? clip : 'none';
+  // Each key is [time, x, y, scale]; the sun and moon ease between them.
+  const path = (w, keys) => { let i = keys.findIndex(k => k[0] > t); if (i < 0) i = keys.length; const p = keys[Math.max(0, i - 1)], n = keys[Math.min(i, keys.length - 1)], e = n === p ? 0 : io(P(t, p[0], n[0])); orb(w, mix(p[1], n[1], e), mix(p[2], n[2], e), mix(p[3], n[3], e)); };
+  if (t < 30) path(day, [[3.3, 820, 180, .8], [3.75, 960, 1250, 1.9], [5.2, 960, 470, 1.9], [5.85, 960, 470, 1.9], [6.7, 400, 205, .75], [25, 560, 205, .75]]);
+  else orb(day, 960, mix(1150, 640, out(P(t, 34.3, 37))), 2.9);
+  path(night, [[27.4, 560, 205, .75], [28.2, 1480, 400, 1.7], [30.9, 1500, 400, 1.7], [31.7, 560, 180, .7], [34.2, 620, 180, .7]]);
+
+  show(hook, t < 3.7);
+  if (t < 3.7) {
+    capPlan.play(t + .5, 0, 2.3); capDay.play(t, 1.8, 3.65);
+    const g = P(t, 1.8, 2.5), grow = back(g);
+    hb.forEach((b, i) => {
+      const enter = back(P(t + .28, i * .09, .45 + i * .09)), leave = inn(P(t, 3.3, 3.65));
+      if (i === 0) { const mins = Math.round(mix(15, 167, out(P(t, 1.8, 3.1)))); const m = 540 + mins;
+        b.style.height = mix(158, 700, t < 1.8 ? 0 : grow) + 'px'; b.lastChild.textContent = `9:00 – ${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')} AM`;
+        b.style.transform = `translateX(${(1 - enter) * 1000 + leave * 1000}px)`; }
+      else { const d = Math.max(0, t - 1.84 - i * .07), [vx, vy, vr] = FLY[i]; b.style.zIndex = 5 - i;
+        b.style.transform = `translate(${(1 - enter) * 1000 + vx * d}px,${vy * d + 1500 * d * d}px) rotate(${vr * d}deg)`; }
+    });
+  }
+  show(tag, t >= 3.6 && t < 6.05); t1.play(t, 3.7, 6.0); t2.play(t, 4.5, 6.0);
+
+  show(app, t >= 5.9 && t < 27);
+  if (t >= 5.9 && t < 27) {
+    caps.forEach(f => f(t));
+    win.style.transform = `translateY(${(1 - out(P(t, 5.9, 6.7))) * 1100}px)`;
+    const s1 = io(P(t, 18.4, 19.1)), s2 = io(P(t, 23.8, 24.5));
+    fCal.pane.style.transform = `translateX(${-s1 * 100}%)`; fNotes.pane.style.transform = `translateX(${(1 - s1 - s2) * 100}%)`; fTool.pane.style.transform = `translateX(${(1 - s2) * 100}%)`;
+    show(fCal.pane, s1 < 1); show(fNotes.pane, s1 > 0 && s2 < 1); show(fTool.pane, s2 > 0);
+    if (s1 < 1) {
+      if (t < 14.5) drawCal(t < 9.5 ? mix(at(14, 35), at(15), P(t, 6.4, 7.8)) : mix(at(15), at(15, 45), io(P(t, 9.9, 13.5)) * .35 + P(t, 9.9, 13.5) * .65), true);
+      else drawCal(mix(at(9, 1), at(16, 45), 1 - Math.pow(1 - P(t, 14.7, 17.0), 2)), false);
+      const a = io(P(t, 6.8, 7.8)), b = io(P(t, 14.1, 14.9)), c = io(P(t, 16.6, 17.6));
+      const k = mix(mix(1050 / 960, 1.98, a), 2.5, b);
+      fCal.cam(mix(mix(0, 34, a), 540, b), mix(mix(mix(0, 226, a), 138, b), 400, c), k);
+    }
+    if (s1 > 0 && s2 < 1 && notes.length) {
+      const i = Math.min(notes.length - 1, Math.floor(P(t, 19.3, 23.1) * notes.length)), n = notes[i], e = noteEditor();
+      if (e.innerHTML !== n.html) e.innerHTML = n.html;
+      const z = io(P(t, 18.9, 19.7)), k = mix(1.2, 1.9, z), x = mix(230, 306, z), y = mix(100, 140, z); fNotes.cam(x, y, k);
+      Object.assign(caret.style, { left: (n.x - x) * k + 'px', top: (n.y - y) * k + 'px', height: n.h * k + 'px', opacity: t < 23.1 || t % 1 < .5 ? 1 : 0 });
+    }
+    const ti = back(P(t, 7.8, 8.25)), to = inn(P(t, 9.55, 9.8));
+    show(toast, t > 7.8 && t < 9.8); toast.style.transform = `translateX(${(1 - ti + to) * 820}px)`;
+    const press = t > 9.35 && t < 9.5; toast.querySelector('.bs span').style.background = t > 9.15 ? (press ? '#5bb9e6' : '#4b6373') : '';
+    const c = io(P(t, 8.3, 9.15)), cx = mix(1750, 1330, c) + inn(P(t, 9.7, 10.3)) * 300, cy = mix(1150, 915, c) + inn(P(t, 9.7, 10.3)) * 400;
+    show(cursor, t > 8.3 && t < 10.3); cursor.style.transform = `translate(${cx}px,${cy}px) scale(${press ? .84 : 1})`;
+  }
+  if (t >= 23.7 && t < 27.9) { drawTools(t); for (const f of [fTool, fToolN]) f.cam(0, 0, 1.05); }
+  capTimer[0].play(t, 24); capTimer[1].play(t, 24, 27.6);
+  show(winN, t < 27.95); winN.style.transform = `translateY(${inn(P(t, 27.45, 27.9)) * 1100}px)`;
+  no.forEach((n, i) => n.play(t, 27.8 + i * .6, 31.2)); stay.play(t, 29.6, 31.2);
+  show(mid, t >= 31.1);
+  m1.play(t, 31.2, 34.15); m2.play(t, 32.5, 34.15);
+  mb.forEach((b, i) => { const e = out(P(t, 31.1 + i * .06, 31.6 + i * .06)), d = P(t, 32.4 + i * .1, 33.2 + i * .1), f = inn(d);
+    b.style.transform = `translate(${(1 - e) * 1000 + f * (i - 1.5) * 120}px,${-f * (300 + i * 170)}px) scale(${1 - .97 * f})`; b.style.opacity = d >= 1 ? 0 : 1; b.style.borderRadius = mix(26, 300, f) + 'px'; });
+  show(end, t >= 34.6);
+  [...end.children].forEach((n, i) => { const p = P(t, 34.9 + i * .16, 35.5 + i * .16); const pulse = i === 4 ? 1 + .035 * Math.sin(P(t, 36.6, 37.4) * Math.PI) : 1; n.style.transform = `translateY(${(1 - back(p)) * 90}px) scale(${pulse})`; n.style.opacity = clamp(p * 3); });
+};
+</script></body></html>

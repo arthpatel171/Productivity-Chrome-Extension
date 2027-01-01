@@ -1,0 +1,23 @@
+<!doctype html><html lang="en" data-theme="light"><head><meta charset="utf-8"><title>Marquee</title><link rel="stylesheet" href="/styles.css">
+<style>
+html,body{margin:0;width:1400px;height:560px;min-height:0;overflow:hidden}
+body{background:var(--sky)}
+.orb{position:absolute;left:470px;top:250px;width:270px;height:270px;border-radius:50%;background:var(--orb);box-shadow:0 0 0 42px color-mix(in srgb,var(--orb-glow) 45%,transparent),0 0 170px 70px var(--orb-glow)}
+.hills{position:absolute;left:0;bottom:-1px;width:100%;height:170px}
+.hills path:nth-child(1){fill:var(--ridge-far)}.hills path:nth-child(2){fill:var(--ridge-mid)}.hills path:nth-child(3){fill:var(--ridge-near)}
+.brand{position:absolute;left:64px;top:56px;display:flex;align-items:center;gap:16px;font:800 40px/1 var(--font-display);letter-spacing:-.03em;color:#10293a}
+.brand svg{width:66px;height:66px}
+h1{position:absolute;left:60px;top:166px;font:800 112px/.98 var(--font-display);letter-spacing:-.05em;color:#10293a;white-space:nowrap}
+h1 span{display:block;margin-top:20px;font-size:62px;line-height:1.04;letter-spacing:-.035em}
+.win{position:absolute;left:790px;top:62px;width:700px;height:560px;border-radius:24px 0 0 0;overflow:hidden;box-shadow:0 40px 90px -20px rgba(6,24,36,.55),0 0 0 2px rgba(255,255,255,.75)}
+.win img{position:absolute;left:-36px;top:-232px;width:1280px}
+.d{position:absolute;left:1068px;top:128px;width:284px;height:350px;border-radius:24px;overflow:hidden;box-shadow:0 34px 70px -14px rgba(6,24,36,.6),0 0 0 2px rgba(16,41,58,.08)}
+.d img{position:absolute;left:-955px;top:-154px;width:1280px}
+.win::after{position:absolute;left:0;top:0;width:78px;height:16px;content:"";background:#fff}
+</style></head><body><div class="orb"></div>
+<svg class="hills" viewBox="0 0 1440 96" preserveAspectRatio="none"><path d="M0 50C120 18 230 8 350 30s210 34 330 8S900 0 1030 22s250 34 410-6v80H0z"/><path d="M0 62c150-22 270-26 420-4s260 22 400-4 270-26 390-6 170 16 230 8v40H0z"/><path d="M0 86c190-20 340-22 520-8s330 12 500-4 300-10 420 4v18H0z"/></svg>
+<div class="brand"><svg viewBox="0 0 512 512"><rect width="512" height="512" rx="132" fill="#0b1a24"/><rect x="112" y="112" width="288" height="288" rx="56" fill="#7dd3fc"/><path d="M112 190h288" stroke="#0b1a24" stroke-width="28"/><path d="M184 88v72M328 88v72" stroke="#7dd3fc" stroke-width="30" stroke-linecap="round"/><path d="m174 292 48 48 116-116" fill="none" stroke="#0b1a24" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/></svg>Offline Workspace</div>
+<h1>Plans change.<span>Your planner<br>should too.</span></h1>
+<div class="win"><img src="/store/screenshot-2.png" alt=""></div>
+<div class="d"><img src="/store/screenshot-2.png" alt=""></div>
+</body></html>
