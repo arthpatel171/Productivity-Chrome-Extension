@@ -88,7 +88,6 @@ function renderStatus() {
     toggle.setAttribute('aria-label', toggle.title);
   }
   const current = effectiveNow(state.settings);
-  positionSun(current);
   const { countdown, stopwatch } = state;
   const addTime = (label, value) => {
     const line = document.createElement('p');
@@ -115,4 +114,5 @@ chrome.storage.onChanged.addListener(changes => {
   }
 });
 window.addEventListener('focus', load);
+startSun();
 load();

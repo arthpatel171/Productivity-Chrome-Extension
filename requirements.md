@@ -297,7 +297,8 @@ at 4:20–4:30 PM. The user starts painting on time and takes a break at 3:45 PM
 - Dark is the default theme, and light is available from the header. The choice applies to
   the workspace and popup and is saved.
 - The header shows a landscape, by day in the light theme and by night in the dark theme. Its
-  sun or moon crosses the sky from midnight to midnight, following the current time.
+  sun or moon drifts across the sky in 4 minutes, then back the other way, without stopping. It
+  stays still when the system requests reduced motion.
 - Text keeps a contrast of at least 4.5:1 on every standard task color, in both themes.
 - Animations are reduced when the system requests reduced motion.
 - A background image embedded in imported settings replaces the landscape in the workspace. Links to

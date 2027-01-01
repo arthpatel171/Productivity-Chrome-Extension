@@ -10,12 +10,10 @@ function effectiveNow(settings, actualNow = Date.now()) {
   return date.getTime();
 }
 
-// Places the sun or moon of the page's landscape for the time of day.
-function positionSun(current) {
-  const date = new Date(current);
-  const progress = (date.getHours() * 60 + date.getMinutes()) / 1440;
-  document.documentElement.style.setProperty('--day-progress', progress.toFixed(4));
-  document.documentElement.style.setProperty('--orb-lift', Math.sin(progress * Math.PI).toFixed(4));
+// Starts the sun or moon where the clock puts it, so every page shows it in the same place
+// and it does not start over when a page opens. 480 seconds is one trip across and back.
+function startSun() {
+  document.documentElement.style.setProperty('--orb-delay', `${-(Date.now() / 1000 % 480)}s`);
 }
 
 function sameLocalDay(first, second) {

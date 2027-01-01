@@ -63,8 +63,8 @@
   --radius-small: 8px;
   --ease: cubic-bezier(.2, .8, .2, 1);
   --sky-height: 210px;
-  --day-progress: .5;
-  --orb-lift: 1;
+  --orb-delay: 0s;
+  --orb-drop: 28px;
   font-family: var(--font-ui);
   background: var(--bg);
   color: var(--ink);
@@ -211,6 +211,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
   inset: 0 0 auto;
   height: var(--sky-height);
   overflow: hidden;
+  container-type: inline-size;
   background: var(--sky);
   pointer-events: none;
 }
@@ -218,19 +219,21 @@ input[type="checkbox"] { accent-color: var(--accent); }
 body[style*="background-image"] .scene { display: none; }
 .scene-stars { position: absolute; inset: 0; width: 100%; height: 100%; fill: #fff; opacity: 0; }
 [data-theme="dark"] .scene-stars { opacity: .75; }
-/* The sun or moon crosses the sky from midnight to midnight and is highest at noon. */
+/* The sun or moon drifts across the sky in 4 minutes, then back, and is highest in the middle. */
 .scene-orb {
   position: absolute;
-  top: calc(var(--sky-height) - 104px - 28px * var(--orb-lift));
-  left: calc(4% + 92% * var(--day-progress));
+  top: calc(var(--sky-height) - 132px);
+  left: 50%;
   width: 58px;
   aspect-ratio: 1;
   margin-left: -29px;
   border-radius: 50%;
   background: var(--orb);
   box-shadow: 0 0 0 14px color-mix(in srgb, var(--orb-glow) 45%, transparent), 0 0 70px 26px var(--orb-glow);
-  transition: left 1s linear, top 1s linear;
+  animation: orb-drift 240s linear var(--orb-delay) infinite alternate, orb-arc 120s ease-out var(--orb-delay) infinite alternate;
 }
+@keyframes orb-drift { from { translate: -46cqw; } to { translate: 46cqw; } }
+@keyframes orb-arc { from { transform: translateY(var(--orb-drop)); } to { transform: none; } }
 .scene-hills { position: absolute; right: 0; bottom: -1px; left: 0; width: 100%; height: 96px; }
 .scene-hills path:nth-child(1) { fill: var(--ridge-far); }
 .scene-hills path:nth-child(2) { fill: var(--ridge-mid); }
@@ -712,9 +715,9 @@ body[style*="background-image"] .scene { display: none; }
    POPUP
    ===================================================================== */
 
-.popup-page { --sky-height: 128px; width: 340px; min-width: 0; min-height: 0; }
+.popup-page { --sky-height: 128px; --orb-drop: 16px; width: 340px; min-width: 0; min-height: 0; }
 .popup-page .scene-hills { height: 54px; }
-.popup-page .scene-orb { top: calc(var(--sky-height) - 58px - 16px * var(--orb-lift)); width: 34px; margin-left: -17px; }
+.popup-page .scene-orb { top: calc(var(--sky-height) - 74px); width: 34px; margin-left: -17px; }
 .popup { display: grid; gap: 12px; padding: 16px; }
 .popup-top { display: grid; gap: 58px; }
 .popup-top h1 { font-size: 20px; font-weight: 800; letter-spacing: -.025em; }
@@ -741,4 +744,5 @@ body[style*="background-image"] .scene { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after, ::view-transition-new(root) { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+  .scene-orb { animation: none !important; }
 }

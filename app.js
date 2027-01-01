@@ -1168,7 +1168,7 @@ function renderTasks() {
   const taskSlot = task => delayedSlots.get(task.id) || { start: new Date(task.start).getTime(), end: taskDisplayEnd(task) };
   state.tasks.filter(task => isValidDate(task.start) && isValidDate(task.end) && sameLocalDay(new Date(task.start), new Date(task.end)) && sameLocalDay(new Date(task.start), day.start) && new Date(task.start) < day.end && taskSlot(task).end > day.start.getTime() + startMinutes * 60000 && taskSlot(task).start < day.start.getTime() + endMinutes * 60000).forEach(task => renderTaskEvent(events, task, day.start, startMinutes, endMinutes, delayedSlots.get(task.id)));
   const marker = document.createElement('b'); marker.className = 'current-time-marker'; marker.style.top = `${calendarMinuteOffset(nowMinute, startMinutes)}px`;
-  marker.dataset.time = formatClock(new Date(now())); grid.style.setProperty('--now-top', marker.style.top); positionSun(now());
+  marker.dataset.time = formatClock(new Date(now())); grid.style.setProperty('--now-top', marker.style.top);
   timeline.append(axis, grid, events, marker);
 
   body.appendChild(timeline);
@@ -2539,6 +2539,7 @@ if (typeof document !== 'undefined') {
   wireEvents();
   loadState();
   chrome.storage.onChanged.addListener(handleStorageChanges);
+  startSun();
   document.addEventListener('selectionchange', () => { rememberEditorSelection(); syncFormatButtons(); });
   // Storage events keep state current, so focus only refreshes time-based displays.
   // Reloading here would reset the open note and discard unsaved task edits.
